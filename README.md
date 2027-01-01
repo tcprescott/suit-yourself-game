@@ -320,4 +320,8 @@ Fortune Street itself is by Nintendo and Square Enix.
 This repository contains no Nintendo code, art or music, and none may be added. Fortune Street and the names in it are
 trademarks of their owners.
 
-Licensed under the [GNU GPL version 3](LICENSE).
+Suit Yourself's own code and art are licensed under the [GNU GPL version 3](LICENSE). Parts made by others keep their own
+licenses, which the [credits](#credits) and the installer's `licenses` folder name.
+
+**The license doesn't cover Fortune Street itself.** The original game remains under its owners' copyright, also the parts of it
+that are in the game your computer makes from your disc. So don't pass that finished game on.
