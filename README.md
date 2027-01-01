@@ -1,7 +1,7 @@
 # Suit Yourself
 
 A version of Fortune Street, the Wii board game, that runs as a normal program on Windows, Linux and Apple Silicon
-Macs, with room for mods. It is early work: expect bugs. There is no download for the Mac yet.
+Macs, with room for mods. It is early work: expect bugs.
 
 You need your own copy of the game, the USA version (`ST7E01`, revision 0). Nothing from the game is in this
 repository. Your computer makes the playable program from your disc.
@@ -118,8 +118,9 @@ The oldest graphics in that list are from 2012 to 2015. We haven't tried the gam
 1. Download the file for your computer from the [newest release](../../releases/latest), and install it.
    - **Windows 10 or 11:** open `SuitYourself-…-Setup.exe`. If Windows says that it protected your PC, choose
      *More info*, then *Run anyway*.
-   - **Mac with an Apple chip, macOS 12 or newer:** the download is coming later. Until then, you can
-     [build it yourself](recomp/docs/building.md#mac) in Terminal.
+   - **Mac with an Apple chip, macOS 12 or newer:** open the `.dmg` and drag Suit Yourself to Applications. The first
+     time, macOS asks whether to open an app from the internet: choose *Open*. So far it has only been
+     tried on macOS 27.
    - **Linux:** make the `.AppImage` file executable and open it.
 2. Choose your disc file: an ISO, RVZ or WBFS of the USA version ([how to get one](#questions-and-answers)). It is checked first.
 3. Wait while your computer makes the game. That took 2 to 5 minutes on the computers we tried.

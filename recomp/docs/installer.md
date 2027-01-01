@@ -1,7 +1,7 @@
 # The installer
 
 People get Suit Yourself as one file: an installer for Windows, a disk image for the Mac, or one program file for
-Linux. It has everything in it, including the compiler. (The disk image for the Mac is coming later. Until then, [build it yourself](building.md#mac).) On the first start it asks for the player's own copy of Fortune
+Linux. It has everything in it, including the compiler. On the first start it asks for the player's own copy of Fortune
 Street (an ISO, RVZ or WBFS file of the American disc, `ST7E01`), checks it, and makes the game from it on that computer.
 It also offers the [online agreement](privacy.md), which can be refused and changed later in the game.
 After that the same icon starts the game right away. The installer has nothing from the game in it.

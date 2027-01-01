@@ -33,7 +33,7 @@ firewall of the first computer let the game receive connections on private netwo
 
 ## The server program
 
-It is one small file with nothing to install, in the archive `SuitYourself-Server-VERSION` for your system (Windows or Linux; the one for the Mac is coming later). Unpack it and start
+It is one small file with nothing to install, in the archive `SuitYourself-Server-VERSION` for your system. Unpack it and start
 `suit-yourself-server`. It says which address the others type. Ctrl+C stops it.
 
 It needs hardly any memory or processor time, so any computer will do. For players outside your home, your router has to pass
