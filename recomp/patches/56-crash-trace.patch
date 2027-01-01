@@ -1,0 +1,97 @@
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -69,6 +69,7 @@
+ #include "os_exit.h"
+ #include "ppc_runtime.h"
+ #include "aurora_events.h"
++#include "fs_host_trace.h"
+ #include "fs_miis.h"
+ #include "fs_mods.h"
+ #include "fs_report.h"
+@@ -783,7 +784,7 @@
+     return out.str();
+ #else
+     (void)framesToSkip;
+-    return {};
++    return FsHostTrace::Here();
+ #endif
+ }
+ 
+@@ -874,7 +875,7 @@
+     std::fflush(stderr);
+     s_inProgress.clear();
+ #else
+-    RT_LOGF(RT_TAG_RUNTIME, "Host stack trace unavailable on this platform\n");
++    std::fputs(FsHostTrace::Here().c_str(), stderr);
+     std::fflush(stderr);
+ #endif
+ }
+@@ -1425,7 +1426,9 @@
+ }
+ 
+ void PosixMemoryFaultHandler(int sig, siginfo_t* info, void* ucontextVoid) {
+-    void* faultAddress = info != nullptr ? info->si_addr : nullptr;
++    FsHostTrace::LeaveIfTracing();
++    const bool memoryFault = sig == SIGSEGV || sig == SIGBUS;
++    void* faultAddress = memoryFault && info != nullptr ? info->si_addr : nullptr;
+     bool isWrite = false;
+ #if defined(__x86_64__)
+     // Standard glibc technique for a POSIX fastmem-style handler: bit 1 (0x2) of the hardware
+@@ -1487,8 +1490,9 @@
+                     "diagnostics.";
+     SteamInputLayout::Release();
+     ShowRuntimeFatalPopup("a native crash occurred", popupDetails.str());
+-    DumpHostStackTrace();
+-    WriteFatalLogImpl(sig == SIGBUS ? "sigbus" : "sigsegv");
++    const std::string stack = FsHostTrace::At(ucontextVoid);
++    std::fputs(stack.c_str(), stderr);
++    WriteFatalLogImpl(sig == SIGBUS ? "sigbus" : sig == SIGILL ? "sigill" : sig == SIGTRAP ? "sigtrap" : sig == SIGFPE ? "sigfpe" : "sigsegv", stack);
+ 
+     std::cerr.flush();
+     std::cout.flush();
+@@ -1500,13 +1504,17 @@
+ void InstallPosixMemoryFaultHandler() {
+     struct sigaction action {};
+     action.sa_sigaction = PosixMemoryFaultHandler;
+-    action.sa_flags = SA_SIGINFO;
++    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+     sigemptyset(&action.sa_mask);
+     sigaction(SIGSEGV, &action, nullptr);
+     // A touch beyond a memfd-backed mapping's ftruncate()'d size raises SIGBUS rather than
+     // SIGSEGV on Linux; region sizing should make this unreachable, but routing it to the same
+     // handler costs nothing and avoids a silent gap if it ever isn't.
+     sigaction(SIGBUS, &action, nullptr);
++    // What a failed check of the compiler or of a library ends with, and a division by zero.
++    sigaction(SIGILL, &action, nullptr);
++    sigaction(SIGTRAP, &action, nullptr);
++    sigaction(SIGFPE, &action, nullptr);
+ }
+ #endif
+ 
+@@ -1536,7 +1544,9 @@
+         std::_Exit(EXIT_FAILURE);
+     }
+ 
+-    WriteFatalLogImpl("sigabrt");
++    const std::string stack = FormatHostStackTrace(0);
++    std::fputs(stack.c_str(), stderr);
++    WriteFatalLogImpl("sigabrt", stack);
+ 
+     std::fflush(stderr);
+     std::fflush(stdout);
+@@ -1636,6 +1646,7 @@
+ #else
+     InstallPosixMemoryFaultHandler();
+ #endif
++    FsHostTrace::PrepareStack();
+     InitializeProcessTranscript(argc, argv);
+     RememberLaunchArguments(argc, argv);
+     std::signal(SIGABRT, AbortSignalHandler);
+@@ -1679,6 +1690,7 @@
+         }
+         RuntimeConfigFile::LogLoadedConfig();
+         FsReport::AtStart(g_headless || BootRace::Requested());
++        FsHostTrace::CrashForTest(true);
+         if (!g_headless && RuntimeConfigFile::DiscordPresenceEnabled()) {
+             DiscordPresence::Initialize(RuntimeConfigFile::DiscordClientId(), "Mario Kart Wii");
+         }

@@ -1,0 +1,27 @@
+diff --git a/runtime/src/audio_backend.cpp b/runtime/src/audio_backend.cpp
+index f6ae84d..c7b484c 100644
+--- a/runtime/src/audio_backend.cpp
++++ b/runtime/src/audio_backend.cpp
+@@ -1,5 +1,6 @@
+ #include "audio_backend.h"
+ 
++#include "fs_test_mode.h"
+ #include "runtime_log.h"
+ 
+ #include <algorithm>
+@@ -188,6 +189,7 @@ bool AudioBackend::PushWiiAiSamplesBE16(const uint8_t* data, size_t bytes) {
+     if (!QueueHasCapacityLocked(lenBytes)) {
+         return true;
+     }
++    FsTestMode::Audio(m_convertBuffer.data(), lenBytes, m_sampleRate);
+     if (!SDL_PutAudioStreamData(m_stream, m_convertBuffer.data(), lenBytes)) {
+         RT_LOG(RT_TAG_AUDIO) << "SDL_PutAudioStreamData failed: " << SDL_GetError() << std::endl;
+         return false;
+@@ -210,6 +212,7 @@ bool AudioBackend::PushSamplesLE16(const int16_t* samples, size_t sampleCount) {
+     if (!QueueHasCapacityLocked(lenBytes)) {
+         return true;
+     }
++    FsTestMode::Audio(samples, lenBytes, m_sampleRate);
+     if (!SDL_PutAudioStreamData(m_stream, samples, lenBytes)) {
+         RT_LOG(RT_TAG_AUDIO) << "SDL_PutAudioStreamData failed: " << SDL_GetError() << std::endl;
+         return false;

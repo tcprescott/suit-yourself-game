@@ -1,0 +1,38 @@
+cmake_minimum_required(VERSION 3.16)
+project(matchsetup VERSION 0.1.0 LANGUAGES CXX)
+
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+  set(MATCHSETUP_TOP_LEVEL ON)
+else()
+  set(MATCHSETUP_TOP_LEVEL OFF)
+endif()
+option(MATCHSETUP_TESTS "Build the tests" ${MATCHSETUP_TOP_LEVEL})
+
+if(NOT TARGET yaml-cpp::yaml-cpp)
+  # The same yaml-cpp as the board files.
+  set(BOARDFILE_TESTS OFF CACHE BOOL "" FORCE)
+  set(BOARDFILE_TOOL OFF CACHE BOOL "" FORCE)
+  add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../boardfile boardfile EXCLUDE_FROM_ALL)
+endif()
+
+add_library(matchsetup STATIC src/setup.cpp)
+target_include_directories(matchsetup PUBLIC include)
+target_compile_features(matchsetup PUBLIC cxx_std_17)
+target_link_libraries(matchsetup PRIVATE yaml-cpp::yaml-cpp)
+if(MSVC)
+  target_compile_options(matchsetup PRIVATE /W4)
+else()
+  target_compile_options(matchsetup PRIVATE -Wall -Wextra -Wpedantic)
+  # Reads what strangers send. Should a mistake slip through, the game stops instead of overwriting memory.
+  target_compile_definitions(matchsetup PRIVATE _GLIBCXX_ASSERTIONS _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(matchsetup PRIVATE -fsanitize=array-bounds -fsanitize-trap=array-bounds)
+  endif()
+endif()
+
+if(MATCHSETUP_TESTS)
+  enable_testing()
+  add_executable(matchsetup_tests tests/tests.cpp)
+  target_link_libraries(matchsetup_tests PRIVATE matchsetup)
+  add_test(NAME matchsetup_tests COMMAND matchsetup_tests)
+endif()

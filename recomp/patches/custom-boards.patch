@@ -1,0 +1,32 @@
+diff --git a/runtime/src/hle/storage/dvd.cpp b/runtime/src/hle/storage/dvd.cpp
+index b951544..e93721a 100644
+--- a/runtime/src/hle/storage/dvd.cpp
++++ b/runtime/src/hle/storage/dvd.cpp
+@@ -1,5 +1,6 @@
+ #include "fs_mods.h"
+ #include "hle_stubs.h"
++#include "custom_boards.h"
+ #include "isa/big_endian.h"
+ #include "hle/dvd_contract.h"
+ #include "hle/dvd_stream_cache.h"
+@@ -129,6 +130,10 @@ static void CopyToGuestAsDma(uint32_t dest, const uint8_t* data, size_t size) {
+ 
+ static bool ReadToGuest(const DVDFileEntry& entry, uint32_t offset, uint32_t length,
+                         uint32_t dest, DvdReadContract::HostReadFailure& failure) {
++    if (const uint8_t* board = CustomBoards::DiscFile(entry.dvdPath)) {
++        CopyToGuestAsDma(dest, board + offset, length);
++        return true;
++    }
+ #ifdef _WIN32
+     if (entry.discStream) {
+         static DvdReadContract::StreamCache cache;
+@@ -883,6 +888,9 @@ extern "C" void DVDInit_8015EA1C()
+               << (g_fileEntries.size() - vanillaEntryCount) << " overlay registration(s) from "
+               << overlays.size() << " root(s)" << std::endl;
+ 
++    // Room for custom boards; their contents come later.
++    for (const std::string& file : CustomBoards::DiscFiles()) RegisterFileEntry(file, file, CustomBoards::kDiscFileSize);
++
+     // Load FST mapping so real files keep their physical disc extents.
+     LoadFstIndex();
+     BuildAndPublishRuntimeFst(vanillaEntryCount);

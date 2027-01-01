@@ -1,0 +1,15 @@
+{
+  "name": "suit-yourself-relay",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "check": "wrangler types && tsc && wrangler deploy --dry-run --env \"\" && wrangler deploy --dry-run --env staging",
+    "test": "test/run.sh"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

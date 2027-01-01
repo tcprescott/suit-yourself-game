@@ -1,0 +1,244 @@
+diff --git a/runtime/src/hle/gx/gx_cp_decode.h b/runtime/src/hle/gx/gx_cp_decode.h
+index 54a571b..3fad313 100644
+--- a/runtime/src/hle/gx/gx_cp_decode.h
++++ b/runtime/src/hle/gx/gx_cp_decode.h
+@@ -166,7 +166,7 @@ inline void ApplyCpRegWrite(uint8_t reg, uint32_t value) {
+     if (reg >= 0xB0 && reg <= 0xBF) {
+         const int attr = (reg - 0xB0) + GX_VA_POS;
+         if (attr >= 0 && attr < 26) {
+-            g_hleGxState.vtxArray[attr].stride = value;
++            g_hleGxState.vtxArray[attr].stride = value & 0xFFu;  // the register has 8 bits
+         }
+         return;
+     }
+diff --git a/runtime/src/hle/gx/gx_dl.cpp b/runtime/src/hle/gx/gx_dl.cpp
+index 09c66c2..c7ca316 100644
+--- a/runtime/src/hle/gx/gx_dl.cpp
++++ b/runtime/src/hle/gx/gx_dl.cpp
+@@ -14,6 +14,8 @@ static_assert(GxVtxShadow::kMaxWorkerCachedListBytes == GxDisplayListScanCache::
+ 
+ namespace aurora::gx::fifo {
+ bool in_display_list();
++uint32_t get_buffer_size();
++void fill_draw(uint32_t begin, uint32_t bytes);
+ bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, uint16_t vtxCount,
+                      uint32_t vertexBytes);
+ }
+@@ -734,6 +736,29 @@ static bool DisplayListMayContainDraw(const uint8_t* data, uint32_t nbytes) {
+     return !WalkDisplayList(data, nbytes, visitor, 0);
+ }
+ 
++// Whether every component type the layout uses exists; Aurora stops the program at the others.
++static bool VertexTypesExist(GXVtxFmt vtxfmt) {
++    for (int attr = GX_VA_POS; attr <= GX_VA_TEX7; ++attr) {
++        const uint32_t last = attr == GX_VA_CLR0 || attr == GX_VA_CLR1 ? GX_RGBA8 : GX_F32;
++        if (g_hleGxState.vtxDesc[attr] != GX_NONE &&
++            static_cast<uint32_t>(g_hleGxState.vtxAttrFmt[vtxfmt][attr].type) > last) {
++            return false;
++        }
++    }
++    return true;
++}
++
++// Size of a vertex after ApplyAuroraVtxStateForDlBegin, which turns indexed attributes into direct ones.
++static uint32_t PublishedVertexSize(GXVtxFmt vtxfmt) {
++    uint32_t size = 0;
++    for (int attr = GX_VA_PNMTXIDX; attr <= GX_VA_TEX7; ++attr) {
++        if (g_hleGxState.vtxDesc[attr] == GX_NONE) continue;
++        size += DirectAttrByteSize(static_cast<GXAttr>(attr), g_hleGxState.vtxAttrFmt[vtxfmt][attr],
++                                   /*matrixAttrIsOneByte=*/true, /*fallbackComps=*/0u);
++    }
++    return size;
++}
++
+ // Interpreter fallback
+ struct DlInterpretVisitor {
+     static constexpr int kMaxDepth = 8;
+@@ -769,6 +794,7 @@ struct DlInterpretVisitor {
+     uint32_t DrawVertexSize(GXVtxFmt vtxfmt) { return CalcDLVertexSize(vtxfmt); }
+     bool OnDraw(const uint8_t*, uint8_t opcode, GXVtxFmt vtxfmt, uint16_t vtxCount,
+                 const uint8_t* vertices, uint32_t& payloadBytes) {
++        if (!VertexTypesExist(vtxfmt)) return true;
+         const HleGxVertexStateSnapshot drawGuestState = CaptureGxVertexState();
+         ApplyAuroraVtxStateForDlBegin(vtxfmt);
+         GXBegin(OpcodeToGXPrimitive(opcode), vtxfmt, vtxCount);
+@@ -777,9 +803,16 @@ struct DlInterpretVisitor {
+         // before the walk was shared: report what it actually consumed rather
+         // than the vtxCount * stride product the walker precomputed.
+         uint32_t consumed = 0;
+-        for (uint16_t v = 0; v < vtxCount; ++v) {
+-            consumed += SubmitDLVertex(vertices + consumed, vtxfmt, drawGuestState.vtxDesc);
++        const uint32_t begin = aurora::gx::fifo::get_buffer_size();
++        try {
++            for (uint16_t v = 0; v < vtxCount; ++v) {
++                consumed += SubmitDLVertex(vertices + consumed, vtxfmt, drawGuestState.vtxDesc);
++            }
++        } catch (...) {
++            consumed = payloadBytes;  // an array outside the game's memory; the rest is filled below
+         }
++        // Aurora cuts what follows into vertices until it has them all, so give it exactly what the layout asks for.
++        aurora::gx::fifo::fill_draw(begin, vtxCount * PublishedVertexSize(vtxfmt));
+         GXEnd();
+         RestoreGxVertexState(drawGuestState);
+         payloadBytes = consumed;
+@@ -792,6 +825,19 @@ static void ParseDisplayList(const uint8_t* data, uint32_t nbytes) {
+     WalkDisplayList(data, nbytes, visitor, 0);
+ }
+ 
++// Aurora gets the vertex layout as it is after the list, and then the list itself. So a draw that used a register from
++// before the list, which the list changes later, would be cut up in the wrong layout, and its vertices read as commands.
++// Lists from other people's files must never reach Aurora's own commands: those carry addresses of this computer.
++struct DlLayoutOrder {
++    std::array<bool, 0x100> setBeforeDraw{};
++    bool drew = false;
++
++    bool AllowsWrite(uint8_t reg, bool changed) {
++        if (!drew) setBeforeDraw[reg] = true;
++        return !drew || !changed || setBeforeDraw[reg];
++    }
++};
++
+ struct DlIndexScanVisitor {
+     static constexpr int kMaxDepth = 4;
+     static constexpr bool kHandlesDraw = true;
+@@ -816,6 +862,7 @@ struct DlIndexScanVisitor {
+     bool* outHasArrayStateWrites;
+     bool* outHasCpWrites;
+     std::vector<DlCpWrite>* outCpWrites;
++    DlLayoutOrder& order;
+     // Every walk - including each nested one - gets its own layout generation, so
+     // a cached layout can only be reused inside the walk that built it.
+     uint32_t layoutVersion = 1;
+@@ -831,7 +878,14 @@ struct DlIndexScanVisitor {
+         if (outHasCpWrites) *outHasCpWrites = true;
+         if (reg >= 0xA0 && reg <= 0xBF && outHasArrayStateWrites) *outHasArrayStateWrites = true;
+         if (outCpWrites != nullptr) outCpWrites->push_back(DlCpWrite{reg, value});
+-        ApplyCpRegWrite(reg, value);
++        if (GxCpDecode::IsVtxTableCpReg(reg)) {
++            const bool changed =
++                GxCpDecode::ApplyVtxTableCpReg(g_hleGxState.vtxDesc, g_hleGxState.vtxAttrFmt, reg, value);
++            if (changed) g_hleGxState.InvalidateVtxLayoutHash();
++            if (!order.AllowsWrite(reg, changed)) return false;
++        } else {
++            ApplyCpRegWrite(reg, value);
++        }
+         if (reg == 0x50 || reg == 0x60 || (reg >= 0x70 && reg <= 0x97)) ++layoutVersion;
+         return true;
+     }
+@@ -856,7 +910,7 @@ struct DlIndexScanVisitor {
+                 DlIndexScanVisitor child{maxIdx,         sawIdx,         maxXfIdx,
+                                          maxXfBytes,     sawXfIdx,       outFmt,
+                                          outFmtMixed,    outHasNestedDl, outHasArrayStateWrites,
+-                                         outHasCpWrites, outCpWrites};
++                                         outHasCpWrites, outCpWrites,    order};
+                 if (!WalkDisplayList(nested, size, child, depth + 1)) return false;
+             }
+             ++layoutVersion;
+@@ -873,8 +927,10 @@ struct DlIndexScanVisitor {
+         pendingLayout = &GetScanVertexLayout(vtxfmt, LayoutCache(), layoutVersion, layoutGeneration);
+         return pendingLayout->vertexSize;
+     }
+-    bool OnDraw(const uint8_t*, uint8_t, GXVtxFmt, uint16_t vtxCount, const uint8_t* vertices,
++    bool OnDraw(const uint8_t*, uint8_t, GXVtxFmt vtxfmt, uint16_t vtxCount, const uint8_t* vertices,
+                 uint32_t&) {
++        if (!VertexTypesExist(vtxfmt)) return false;
++        order.drew = true;
+         ScanDLVerticesMaxIndices(vertices, vtxCount, pendingLayout->indexedSteps,
+                                  pendingLayout->indexedStepCount, pendingLayout->vertexSize, maxIdx,
+                                  sawIdx);
+@@ -891,10 +947,11 @@ static bool ScanDisplayListMaxIndices(const uint8_t* data, uint32_t nbytes,
+                                       GXVtxFmt* outFmt, bool* outFmtMixed, bool* outHasNestedDl,
+                                       bool* outHasArrayStateWrites, bool* outHasCpWrites,
+                                       std::vector<DlCpWrite>* outCpWrites) {
++    DlLayoutOrder order;
+     DlIndexScanVisitor visitor{maxIdx,         sawIdx,         maxXfIdx,
+                                maxXfBytes,     sawXfIdx,       outFmt,
+                                outFmtMixed,    outHasNestedDl, outHasArrayStateWrites,
+-                               outHasCpWrites, outCpWrites};
++                               outHasCpWrites, outCpWrites,    order};
+     return WalkDisplayList(data, nbytes, visitor, 0);
+ }
+ 
+@@ -1101,6 +1158,41 @@ static void ApplyAuroraVtxAttrFmtForDisplayList(GXVtxFmt fmt, bool mixed) {
+     ApplyAuroraVtxAttrFmtAll();
+ }
+ 
++// Tells Aurora the layout that the next list was measured in, whatever it was told before: the mirrors above can hold a
++// format row that never reached it. Aurora skips the registers that already have the value.
++static void SendVtxLayout(GXVtxFmt fmt, bool mixed) {
++    std::array<uint8_t, 6 * (2 + 3 * 8)> out;
++    uint32_t pos = 0;
++    const auto cp = [&](uint32_t reg, uint32_t value) {
++        out[pos++] = GX_LOAD_CP_REG_CMD;
++        out[pos++] = static_cast<uint8_t>(reg);
++        BigEndian::Append32(out.data(), pos, value);
++    };
++    const auto desc = [](int attr) { return static_cast<uint32_t>(g_hleGxState.vtxDesc[attr]) & 3u; };
++    uint32_t lo = 0, hi = 0;
++    for (int i = 0; i < 9; ++i) lo |= (desc(GX_VA_PNMTXIDX + i) != 0 ? 1u : 0u) << i;
++    for (int i = 0; i < 4; ++i) lo |= desc(GX_VA_POS + i) << (9 + i * 2);
++    for (int i = 0; i < 8; ++i) hi |= desc(GX_VA_TEX0 + i) << (i * 2);
++    cp(0x50, lo);
++    cp(0x60, hi);
++    for (int row = mixed ? 0 : fmt; row < (mixed ? 8 : fmt + 1); ++row) {
++        const auto& f = g_hleGxState.vtxAttrFmt[row];
++        const auto format = [&](int attr) {
++            return (static_cast<uint32_t>(f[attr].cnt) & 1u) | (static_cast<uint32_t>(f[attr].type) & 7u) << 1;
++        };
++        const auto scaled = [&](int attr) { return format(attr) | (f[attr].frac & 0x1fu) << 4; };
++        const uint32_t normal = (f[GX_VA_NRM].cnt == GX_NRM_XYZ ? 0u : 1u) | (static_cast<uint32_t>(f[GX_VA_NRM].type) & 7u) << 1;
++        // The top bits are the ones that the game's own library always sets.
++        cp(0x70 + row, scaled(GX_VA_POS) | normal << 9 | format(GX_VA_CLR0) << 13 | format(GX_VA_CLR1) << 17 |
++                           scaled(GX_VA_TEX0) << 21 | 1u << 30 | (f[GX_VA_NRM].cnt == GX_NRM_NBT3 ? 1u << 31 : 0u));
++        cp(0x80 + row, scaled(GX_VA_TEX1) | scaled(GX_VA_TEX2) << 9 | scaled(GX_VA_TEX3) << 18 |
++                           format(GX_VA_TEX4) << 27 | 1u << 31);
++        cp(0x90 + row, (f[GX_VA_TEX4].frac & 0x1fu) | scaled(GX_VA_TEX5) << 5 | scaled(GX_VA_TEX6) << 14 |
++                           scaled(GX_VA_TEX7) << 23);
++    }
++    GXCallDisplayList(out.data(), pos);
++}
++
+ static void SubmitLytDrawPacket(const uint8_t* packet, uint32_t packetBytes) {
+     if (packet == nullptr || packetBytes == 0) {
+         return;
+@@ -1109,6 +1201,7 @@ static void SubmitLytDrawPacket(const uint8_t* packet, uint32_t packetBytes) {
+     ApplyAuroraVtxDesc();
+     ApplyAuroraVtxAttrFmtForDisplayList(GX_VTXFMT0, false);
+     EnsureDefaultGxAlphaCompare();
++    SendVtxLayout(GX_VTXFMT0, false);
+ 
+     GXCallDisplayList(packet, packetBytes);
+     GXMarkFrameWork();
+@@ -1159,7 +1252,9 @@ static bool ApplyAuroraArraysForDisplayList(const std::array<uint32_t, GX_VA_MAX
+             ok = false;
+             continue;
+         }
+-        const uint32_t span = (count > 0) ? (static_cast<uint32_t>((count - 1u) * arr.stride) + elemSize) : 0u;
++        const uint64_t wideSpan = static_cast<uint64_t>(count - 1u) * arr.stride + elemSize;
++        const uint32_t span = static_cast<uint32_t>(wideSpan);
++        if (span != wideSpan) { ok = false; continue; }
+         const bool needsPack = arr.stride > 0xffu;
+         const uint8_t* hostPtr = ResolveDisplayListArray(arr.base, span);
+         if (!hostPtr) {
+@@ -1197,8 +1292,9 @@ static bool ApplyAuroraIndexedXFArraysForDisplayList(const std::array<uint32_t,
+             ok = false;
+             continue;
+         }
+-        const uint32_t span = maxXfIdx[attr] * arr.stride + bytes;
+-        const uint8_t* hostPtr = ResolveDisplayListArray(arr.base, span);
++        const uint64_t wideSpan = static_cast<uint64_t>(maxXfIdx[attr]) * arr.stride + bytes;
++        const uint32_t span = static_cast<uint32_t>(wideSpan);
++        const uint8_t* hostPtr = span == wideSpan ? ResolveDisplayListArray(arr.base, span) : nullptr;
+         if (!hostPtr) {
+             ok = false;
+             continue;
+@@ -1292,7 +1388,8 @@ static void CallDisplayList(uint32_t listAddr, uint32_t nbytes, bool trackShadow
+         uint32_t auroraStreamBytes = 0;
+         // Aurora's prompt-publish answer for the stream it is handed, once the cache knows it.
+         std::optional<bool> promptPublish;
+-        const auto callAuroraList = [&promptPublish](const uint8_t* data, uint32_t size) {
++        const auto callAuroraList = [&](const uint8_t* data, uint32_t size) {
++            if (dlVtxFmt < GX_MAX_VTXFMT) SendVtxLayout(dlVtxFmt, dlVtxFmtMixed);  // else it draws nothing
+             if (promptPublish) {
+                 AuroraHintDisplayListPromptPublish(data, size, *promptPublish);
+             }

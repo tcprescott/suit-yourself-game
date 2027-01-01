@@ -1,0 +1,22 @@
+diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
+index 7ad60be..a023af6 100644
+--- a/runtime/include/runtime_config.h
++++ b/runtime/include/runtime_config.h
+@@ -300,7 +300,7 @@ inline void EnsureConfigFile() {
+               "# Set paths.dvd_root to an extracted Mario Kart Wii DATA directory.\n\n"
+               "[video]\n"
+               "widescreen = true\n"
+-              "force_aspect = false\n"
++              "force_aspect = true\n"
+               "resolution_multiplier = 1.0\n"
+               "frame_interpolation_fps = 0\n"
+               "frame_interpolation_ahead = 0\n"
+@@ -956,7 +956,7 @@ inline bool WidescreenEnabled(bool fallback = false) {
+     return Get().widescreen.value_or(fallback);
+ }
+ 
+-inline bool ForceAspectEnabled(bool fallback = false) {
++inline bool ForceAspectEnabled(bool fallback = true) {
+     return Get().forceAspect.value_or(fallback);
+ }
+ 

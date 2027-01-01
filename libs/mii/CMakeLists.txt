@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.16)
+project(mii VERSION 0.1.0 LANGUAGES CXX)
+
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+  set(MII_TOP_LEVEL ON)
+else()
+  set(MII_TOP_LEVEL OFF)
+endif()
+option(MII_TESTS "Build the tests" ${MII_TOP_LEVEL})
+
+add_library(mii STATIC src/database.cpp src/mii.cpp)
+target_include_directories(mii PUBLIC include)
+target_compile_features(mii PUBLIC cxx_std_17)
+if(MSVC)
+  target_compile_options(mii PRIVATE /W4)
+else()
+  target_compile_options(mii PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(MII_TESTS)
+  enable_testing()
+  add_executable(mii_tests tests/tests.cpp)
+  target_link_libraries(mii_tests PRIVATE mii)
+  add_test(NAME mii_tests COMMAND mii_tests)
+  # Prints what problem() says about each 74-byte Mii on standard input, for tests/compare_with_game.py.
+  add_executable(mii_check tests/check.cpp)
+  target_link_libraries(mii_check PRIVATE mii)
+endif()

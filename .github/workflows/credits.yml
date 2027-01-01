@@ -1,0 +1,16 @@
+# Checks that the README and the game's About screen credit the same projects.
+name: Credits
+on:
+  pull_request:
+    paths: ["README.md", "recomp/runtime/src/hle/fs_own_about.cpp", "recomp/tests/credits.py", ".github/workflows/credits.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - run: python3 recomp/tests/credits.py

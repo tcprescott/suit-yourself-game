@@ -1,0 +1,40 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index a45c345..dec9255 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -422,6 +422,9 @@ if(NOT TARGET boardsettings)
+ endif()
+ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/boardeditor" "${CMAKE_BINARY_DIR}/boardeditor" EXCLUDE_FROM_ALL)
+ 
++# Match setups, for tournaments. setup.sh puts libs/matchsetup here. It uses the same yaml-cpp as the board files.
++add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/matchsetup" "${CMAKE_BINARY_DIR}/matchsetup" EXCLUDE_FROM_ALL)
++
+ # Community boards and texture packs. setup.sh puts libs/community and its copy of miniz here.
+ set(FETCHCONTENT_SOURCE_DIR_MINIZ "${CMAKE_CURRENT_LIST_DIR}/community/miniz" CACHE PATH "" FORCE)
+ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/community" "${CMAKE_BINARY_DIR}/community" EXCLUDE_FROM_ALL)
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+index a8116ad..78a57fa 100644
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -244,7 +244,7 @@ function(mkw_configure_product target)
+ 
+     target_link_libraries(${target} PRIVATE
+         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
+-    target_link_libraries(${target} PRIVATE boardeditor community netplay)
++    target_link_libraries(${target} PRIVATE boardeditor community netplay matchsetup)
+     if(MKW_PLATFORM_WINDOWS)
+         # A PDB of public symbols next to the executable lets crash logs name host frames in the runtime,
+         # aurora and translated code. Nothing is compiled with -g, so the generated code is unchanged.
+diff --git a/runtime/cmake/RuntimeLibrary.cmake b/runtime/cmake/RuntimeLibrary.cmake
+index 22e06bb..2e20dbc 100644
+--- a/runtime/cmake/RuntimeLibrary.cmake
++++ b/runtime/cmake/RuntimeLibrary.cmake
+@@ -66,7 +66,7 @@ function(mkw_runtime_link_dependencies target scope)
+     target_link_libraries(${target} ${scope}
+         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
+     target_link_libraries(${target} ${scope} mkw_platform scripting mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls)
+-    target_link_libraries(${target} ${scope} boardeditor community netplay)
++    target_link_libraries(${target} ${scope} boardeditor community netplay matchsetup)
+     if(MKW_PLATFORM_WINDOWS)
+         target_link_libraries(${target} ${scope} shell32 windowsapp bthprops advapi32)
+     elseif(MKW_PLATFORM_LINUX OR MKW_PLATFORM_MACOS_X86_64)

@@ -1,0 +1,36 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -422,6 +422,10 @@
+ endif()
+ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/boardeditor" "${CMAKE_BINARY_DIR}/boardeditor" EXCLUDE_FROM_ALL)
+ 
++# The mod editor. setup.sh puts libs/modeditor and its text box here.
++set(FETCHCONTENT_SOURCE_DIR_TEXTEDITOR "${CMAKE_CURRENT_LIST_DIR}/modeditor/texteditor" CACHE PATH "" FORCE)
++add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/modeditor" "${CMAKE_BINARY_DIR}/modeditor" EXCLUDE_FROM_ALL)
++
+ # Match setups, for tournaments. setup.sh puts libs/matchsetup here. It uses the same yaml-cpp as the board files.
+ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/matchsetup" "${CMAKE_BINARY_DIR}/matchsetup" EXCLUDE_FROM_ALL)
+ 
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -245,6 +245,7 @@
+     target_link_libraries(${target} PRIVATE
+         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
+     target_link_libraries(${target} PRIVATE boardeditor community netplay matchsetup party)
++    target_link_libraries(${target} PRIVATE modeditor)
+     if(MKW_PLATFORM_WINDOWS)
+         # A PDB of public symbols next to the executable lets crash logs name host frames in the runtime,
+         # aurora and translated code. Nothing is compiled with -g, so the generated code is unchanged.
+diff --git a/runtime/cmake/RuntimeLibrary.cmake b/runtime/cmake/RuntimeLibrary.cmake
+--- a/runtime/cmake/RuntimeLibrary.cmake
++++ b/runtime/cmake/RuntimeLibrary.cmake
+@@ -67,6 +67,7 @@
+         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
+     target_link_libraries(${target} ${scope} mkw_platform scripting mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls)
+     target_link_libraries(${target} ${scope} boardeditor community netplay matchsetup party)
++    target_link_libraries(${target} ${scope} modeditor)
+     if(MKW_PLATFORM_WINDOWS)
+         target_link_libraries(${target} ${scope} shell32 windowsapp bthprops advapi32)
+     elseif(MKW_PLATFORM_LINUX OR MKW_PLATFORM_MACOS_X86_64)

@@ -1,0 +1,20 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 338197a..98c8ace 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -3,6 +3,7 @@
+ #include "fs_input.h"
+ #include "fs_miis.h"
+ #include "fs_mods.h"
++#include "fs_title_label.h"
+ #include "settings_scale.h"
+ #include "gx_worker.h"
+ #include "audio_backend.h"
+@@ -2202,6 +2203,7 @@ void Draw() noexcept {
+     PersistDisplayModeIfChanged();
+     UpdateCursorAutoHide();
+     UpdateBootShaderState();
++    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsTitleLabel::Draw();
+     BoardEditor::Draw();
+     float menuHeight = 0.0f;
+     if (g_topBarVisible || g_exitPromptOpen || g_restartPromptOpen || controller_mapping_wizard::IsActive() ||

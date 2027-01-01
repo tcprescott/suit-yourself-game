@@ -1,0 +1,17 @@
+# Adds Caddy as that web server. It gets a certificate for DOMAIN by itself and renews it.
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [server]
+    network_mode: host  # Behind Docker's own network, all players with IPv6 would seem to have the same address.
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN to the name that points to this server}
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - caddy:/data
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "3" }
+volumes:
+  caddy:

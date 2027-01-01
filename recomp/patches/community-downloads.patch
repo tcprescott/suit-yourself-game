@@ -1,0 +1,60 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index 78c1dbe..bef08d9 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -422,6 +422,10 @@ if(NOT TARGET boardsettings)
+ endif()
+ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/boardeditor" "${CMAKE_BINARY_DIR}/boardeditor" EXCLUDE_FROM_ALL)
+ 
++# Community boards and texture packs. setup.sh puts libs/community and its copy of miniz here.
++set(FETCHCONTENT_SOURCE_DIR_MINIZ "${CMAKE_CURRENT_LIST_DIR}/community/miniz" CACHE PATH "" FORCE)
++add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/community" "${CMAKE_BINARY_DIR}/community" EXCLUDE_FROM_ALL)
++
+ # The menu bar of macOS is the one source in Objective-C++. When it doesn't compile, or with FS_NATIVE_MENU=OFF, the
+ # game is built without it, and F10 still shows the menu bar in the window.
+ if(MKW_PLATFORM_MACOS)
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+index 2f0f9b6..2230a79 100644
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -244,7 +244,7 @@ function(mkw_configure_product target)
+ 
+     target_link_libraries(${target} PRIVATE
+         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
+-    target_link_libraries(${target} PRIVATE boardeditor)
++    target_link_libraries(${target} PRIVATE boardeditor community)
+     if(MKW_PLATFORM_WINDOWS)
+         # A PDB of public symbols next to the executable lets crash logs name host frames in the runtime,
+         # aurora and translated code. Nothing is compiled with -g, so the generated code is unchanged.
+diff --git a/runtime/cmake/RuntimeLibrary.cmake b/runtime/cmake/RuntimeLibrary.cmake
+index 7ba1276..22e06bb 100644
+--- a/runtime/cmake/RuntimeLibrary.cmake
++++ b/runtime/cmake/RuntimeLibrary.cmake
+@@ -66,7 +66,7 @@ function(mkw_runtime_link_dependencies target scope)
+     target_link_libraries(${target} ${scope}
+         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
+     target_link_libraries(${target} ${scope} mkw_platform scripting mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls)
+-    target_link_libraries(${target} ${scope} boardeditor)
++    target_link_libraries(${target} ${scope} boardeditor community)
+     if(MKW_PLATFORM_WINDOWS)
+         target_link_libraries(${target} ${scope} shell32 windowsapp bthprops advapi32)
+     elseif(MKW_PLATFORM_LINUX OR MKW_PLATFORM_MACOS_X86_64)
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 4898bad..d0e8753 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -1,5 +1,6 @@
+ #include "guest_abi/guest_region.h"
+ #include "settings_overlay.h"
++#include "fs_downloads.h"
+ #include "fs_input.h"
+ #include "fs_menu.h"
+ #include "fs_miis.h"
+@@ -2054,6 +2055,7 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+         return;
+     }
+     BoardEditor::BetweenFrames();
++    FsDownloads::BetweenFrames();
+     for (const AuroraEvent* ev = events; ev->type != AURORA_NONE; ++ev) {
+         if (ev->type == AURORA_SDL_EVENT) FsMiis::HandleEvent(ev->sdl);
+         if (ev->type == AURORA_CONTROLLER_ADDED || ev->type == AURORA_CONTROLLER_REMOVED) {

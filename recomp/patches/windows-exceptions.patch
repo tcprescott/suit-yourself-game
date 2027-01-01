@@ -1,0 +1,16 @@
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+index d7ff586..ec99a78 100644
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -1304,6 +1304,11 @@ LONG CALLBACK SehLogger(EXCEPTION_POINTERS* info) {
+         (info->ExceptionRecord->ExceptionCode & 0x20000000u) != 0) {
+         return EXCEPTION_CONTINUE_SEARCH;
+     }
++    // Only codes with the severity "error" are crashes. Windows also raises others and handles them itself: its file
++    // windows, for one, raise plain error codes such as 0x6BA. What nobody handles still reaches UnhandledSehFilter.
++    if ((info->ExceptionRecord->ExceptionCode & 0xC0000000u) != 0xC0000000u) {
++        return EXCEPTION_CONTINUE_SEARCH;
++    }
+     if (g_suppressSehReporting && g_sehJumpTarget) {
+         g_sehLastExceptionCode = info->ExceptionRecord->ExceptionCode;
+         g_sehLastExceptionAddress = reinterpret_cast<uintptr_t>(info->ExceptionRecord->ExceptionAddress);

@@ -1,0 +1,28 @@
+# Tests the inbox for problem reports, a part of the server program. See server/inbox/README.md.
+name: Inbox
+on:
+  pull_request:
+    paths: ["server/inbox/**", "libs/netplay/**", "server/Dockerfile*", ".github/workflows/inbox.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: With checks for memory errors
+        run: |
+          cmake -S libs/netplay -B build -DCMAKE_BUILD_TYPE=Debug -DNETPLAY_TESTS=OFF -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
+          cmake --build build -j4 --target roomserver
+          node server/inbox/test.mjs build/roomserver
+      - name: As on the server
+        run: |
+          docker build -f server/Dockerfile -t suit-yourself-server .
+          docker cp "$(docker create suit-yourself-server)":/roomserver .
+          node server/inbox/test.mjs ./roomserver

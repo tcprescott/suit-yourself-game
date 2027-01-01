@@ -1,0 +1,17 @@
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -2269,6 +2269,14 @@
+                           g_muteHotkey != PAD_KEY_INVALID ? KeyBindingName(g_muteHotkey) : "");
+ }
+ 
++int Volume() { return g_audioVolumePercent; }
++void SetVolume(int percent) {
++    g_audioVolumePercent = percent;
++    const float volume = static_cast<float>(percent) / 100.0f;
++    AudioBackend::Instance().SetMasterVolume(volume);
++    RuntimeConfigFile::SetAudioVolume(volume);
++}
++
+ void DrawControlsPage() { DrawControllerSettings(); }
+ void DrawGraphicsPage() { DrawGraphicsSettings(); }
+ void DrawSoundPage() {

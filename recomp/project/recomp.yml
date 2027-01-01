@@ -1,0 +1,31 @@
+schema_version: 1
+workspace_root: ../..
+project:
+  id: fortune-street-st7e01
+  display_name: Fortune Street USA
+  game_id: ST7E01
+  region: E
+memory:
+  base: 0x80000000
+  size: 0x01800000
+  sda_base: 0x8081CA80
+  sda2_base: 0x80820DA0
+inputs:
+  dol:
+    path: projects/fortune-street/private/main.dol
+translation:
+  entry_points:
+    - 0x80004050
+  function_map:
+    path: projects/fortune-street/MAP.txt
+  allow_unsupported_instructions: false
+runtime:
+  native_registration_root: runtime/src
+  native_abi_directories:
+    - runtime/src/hle/gx
+output:
+  root: generated
+  functions: functions
+  runtime_config: RuntimeConfig.h
+  data_initializer: data_sections_init.cpp
+  base_manifest: base/base_manifest.json

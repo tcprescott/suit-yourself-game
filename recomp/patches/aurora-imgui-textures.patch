@@ -1,0 +1,71 @@
+--- a/lib/imgui.cpp
++++ b/lib/imgui.cpp
+@@ -5,6 +5,7 @@
+ #include <cstring>
+ #include <memory>
+ #include <string>
++#include <unordered_map>
+ #include <utility>
+ #include <vector>
+ 
+@@ -33,6 +34,7 @@
+ 
+ std::vector<SDL_Texture*> g_sdlTextures;
+ std::vector<wgpu::Texture> g_wgpuTextures;
++std::unordered_map<ImTextureID, wgpu::Texture> g_textureOfId;
+ 
+ wgpu::Buffer create_texture_upload_buffer(uint32_t width, uint32_t height, const uint8_t* data,
+                                           uint32_t copyBytesPerRow) {
+@@ -168,6 +170,7 @@
+   }
+   g_sdlTextures.clear();
+   g_wgpuTextures.clear();
++  g_textureOfId.clear();
+ }
+ 
+ void set_cursor_managed(bool managed) noexcept {
+@@ -330,7 +333,24 @@
+                            size);
+   }
+   g_wgpuTextures.push_back(texture);
+-  return reinterpret_cast<ImTextureID>(textureView.MoveToCHandle());
++  const auto id = reinterpret_cast<ImTextureID>(textureView.MoveToCHandle());
++  g_textureOfId[id] = std::move(texture);
++  return id;
++}
++
++void update_texture(ImTextureID id, uint32_t width, uint32_t height, const uint8_t* data) noexcept {
++  if (window::get_sdl_renderer() != nullptr) {
++    SDL_UpdateTexture(reinterpret_cast<SDL_Texture*>(id), nullptr, data, width * 4);
++    return;
++  }
++  const auto it = g_textureOfId.find(id);
++  if (it == g_textureOfId.end()) {
++    return;
++  }
++  const uint32_t copyBytesPerRow = AURORA_ALIGN(width * 4, 256);
++  enqueue_texture_upload(create_texture_upload_buffer(width, height, data, copyBytesPerRow), {.texture = it->second},
++                         {.bytesPerRow = copyBytesPerRow, .rowsPerImage = height},
++                         {.width = width, .height = height, .depthOrArrayLayers = 1});
+ }
+ } // namespace aurora::imgui
+ 
+@@ -339,4 +359,7 @@
+ ImTextureID aurora_imgui_add_texture(uint32_t width, uint32_t height, const void* rgba8) {
+   return aurora::imgui::add_texture(width, height, static_cast<const uint8_t*>(rgba8));
+ }
++void aurora_imgui_update_texture(ImTextureID texture, uint32_t width, uint32_t height, const void* rgba8) {
++  aurora::imgui::update_texture(texture, width, height, static_cast<const uint8_t*>(rgba8));
++}
+ }
+--- a/include/aurora/imgui.h
++++ b/include/aurora/imgui.h
+@@ -12,6 +12,8 @@
+ #endif
+ 
+ ImTextureID aurora_imgui_add_texture(uint32_t width, uint32_t height, const void* rgba8);
++// Puts other pixels in a texture from aurora_imgui_add_texture, which must have the same size.
++void aurora_imgui_update_texture(ImTextureID texture, uint32_t width, uint32_t height, const void* rgba8);
+ 
+ #ifdef __cplusplus
+ }

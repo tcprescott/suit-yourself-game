@@ -1,0 +1,54 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index 5aa30b0..a8b132b 100644
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -109,6 +109,7 @@ typedef struct {
+   int32_t windowPosY;
+   uint32_t windowWidth;
+   uint32_t windowHeight;
++  bool fitWindowToScreen; // make a window of this shape as large as suits the screen
+   void* iconRGBA8;
+   uint32_t iconWidth;
+   uint32_t iconHeight;
+diff --git a/lib/window.cpp b/lib/window.cpp
+index aafae7b..c1ef2ab 100644
+--- a/lib/window.cpp
++++ b/lib/window.cpp
+@@ -617,6 +617,26 @@ bool create_window(AuroraBackend backend) {
+     width = 1280;
+     height = 960;
+   }
++  // The usable area is without the taskbar or Dock, and in the same units as a window's size on every system, so a
++  // share of it also suits the display's scaling.
++  bool placed = g_config.hasWindowPosition;
++  const SDL_Rect saved{g_config.windowPosX, g_config.windowPosY, width, height};
++  const SDL_DisplayID display = placed ? SDL_GetDisplayForRect(&saved) : SDL_GetPrimaryDisplay();
++  SDL_Rect screen{};
++  if (SDL_GetDisplayUsableBounds(display, &screen) && screen.w > 0 && screen.h > 0) {
++    // A saved window may come from a larger screen, or from one that is gone. If it isn't wholly on this one, it is
++    // put in the middle.
++    if (g_config.fitWindowToScreen || width > screen.w || height > screen.h) {
++      const float scale = 0.8f * std::min(static_cast<float>(screen.w) / static_cast<float>(width),
++                                          static_cast<float>(screen.h) / static_cast<float>(height));
++      width = static_cast<Sint32>(static_cast<float>(width) * scale);
++      height = static_cast<Sint32>(static_cast<float>(height) * scale);
++      placed = false;
++    } else if (saved.x < screen.x || saved.y < screen.y || saved.x + width > screen.x + screen.w ||
++               saved.y + height > screen.y + screen.h) {
++      placed = false;
++    }
++  }
+   if (width < 640) {
+     width = 640;
+   }
+@@ -624,8 +644,8 @@ bool create_window(AuroraBackend backend) {
+     height = 480;
+   }
+ 
+-  const Sint32 posX = g_config.hasWindowPosition ? g_config.windowPosX : SDL_WINDOWPOS_CENTERED;
+-  const Sint32 posY = g_config.hasWindowPosition ? g_config.windowPosY : SDL_WINDOWPOS_CENTERED;
++  const Sint32 posX = placed ? g_config.windowPosX : SDL_WINDOWPOS_CENTERED_DISPLAY(display);
++  const Sint32 posY = placed ? g_config.windowPosY : SDL_WINDOWPOS_CENTERED_DISPLAY(display);
+ 
+   const auto props = SDL_CreateProperties();
+   TRY(SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, g_config.appName), "Failed to set {}: {}",

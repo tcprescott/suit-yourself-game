@@ -1,0 +1,72 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index bd23af5..5f62a76 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -426,6 +426,19 @@ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/boardeditor" "${CMAKE_BINARY_DIR}/bo
+ set(FETCHCONTENT_SOURCE_DIR_MINIZ "${CMAKE_CURRENT_LIST_DIR}/community/miniz" CACHE PATH "" FORCE)
+ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/community" "${CMAKE_BINARY_DIR}/community" EXCLUDE_FROM_ALL)
+ 
++# Online play. setup.sh puts libs/netplay here, and on Windows its own copy of mbedTLS, which mkw::mbedtls lacks there.
++if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/netplay/mbedtls")
++    set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
++    set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
++    set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
++    set(DISABLE_PACKAGE_CONFIG_AND_INSTALL ON CACHE BOOL "" FORCE)
++    add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/netplay/mbedtls" "${CMAKE_BINARY_DIR}/netplay-mbedtls" EXCLUDE_FROM_ALL)
++    set(NETPLAY_MBEDTLS "mbedtls;mbedx509;mbedcrypto" CACHE STRING "" FORCE)
++else()
++    set(NETPLAY_MBEDTLS "mkw::mbedtls" CACHE STRING "" FORCE)
++endif()
++add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/netplay" "${CMAKE_BINARY_DIR}/netplay" EXCLUDE_FROM_ALL)
++
+ # The menu bar of macOS is the one source in Objective-C++. When it doesn't compile, or with FS_NATIVE_MENU=OFF, the
+ # game is built without it, and F10 still shows the menu bar in the window.
+ if(MKW_PLATFORM_MACOS)
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+index 22ec916..ecdc45c 100644
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -244,7 +244,7 @@ function(mkw_configure_product target)
+ 
+     target_link_libraries(${target} PRIVATE
+         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
+-    target_link_libraries(${target} PRIVATE boardeditor community)
++    target_link_libraries(${target} PRIVATE boardeditor community netplay)
+     if(MKW_PLATFORM_WINDOWS)
+         # A PDB of public symbols next to the executable lets crash logs name host frames in the runtime,
+         # aurora and translated code. Nothing is compiled with -g, so the generated code is unchanged.
+@@ -347,9 +347,8 @@ function(mkw_configure_product target)
+     # CA bundle to verify server certificates against - Windows gets this for free from the OS via
+     # Schannel, mbed TLS does not ship one itself. Not SHA256-pinned like the DSP ROM above: unlike
+     # a fixed hardware ROM, this bundle is expected to be refreshed periodically as CAs rotate.
+-    # Windows gets its trust store from Schannel, so only the platforms that actually build the
+-    # mbed TLS path need the bundle beside the executable.
+-    if(NOT MKW_PLATFORM_WINDOWS)
++    # Online play (netplay) uses mbed TLS on Windows too, so the bundle goes beside every executable.
++    if(TRUE)
+         set(MKW_CA_CERTIFICATE_BUNDLE "${MKW_RUNTIME_SOURCE_DIR}/assets/certs/cacert.pem")
+         if(NOT EXISTS "${MKW_CA_CERTIFICATE_BUNDLE}")
+             message(FATAL_ERROR "Missing TLS root CA bundle: ${MKW_CA_CERTIFICATE_BUNDLE}")
+diff --git a/runtime/cmake/RuntimeLibrary.cmake b/runtime/cmake/RuntimeLibrary.cmake
+index 22e06bb..3fe06ec 100644
+--- a/runtime/cmake/RuntimeLibrary.cmake
++++ b/runtime/cmake/RuntimeLibrary.cmake
+@@ -66,7 +66,7 @@ function(mkw_runtime_link_dependencies target scope)
+     target_link_libraries(${target} ${scope}
+         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
+     target_link_libraries(${target} ${scope} mkw_platform scripting mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls)
+-    target_link_libraries(${target} ${scope} boardeditor community)
++    target_link_libraries(${target} ${scope} boardeditor community netplay)
+     if(MKW_PLATFORM_WINDOWS)
+         target_link_libraries(${target} ${scope} shell32 windowsapp bthprops advapi32)
+     elseif(MKW_PLATFORM_LINUX OR MKW_PLATFORM_MACOS_X86_64)
+diff --git a/runtime/cmake/MbedTLSPin.cmake b/runtime/cmake/MbedTLSPin.cmake
+--- a/runtime/cmake/MbedTLSPin.cmake
++++ b/runtime/cmake/MbedTLSPin.cmake
+@@ -1,4 +1,4 @@
+ # Keep the release and verified archive hash together. The Linux native prebuilt
+ # fingerprint includes this file, so changing either value forces a new harvest.
+-set(MKW_MBEDTLS_VERSION "3.6.7")
+-set(MKW_MBEDTLS_SHA256 "a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6")
++set(MKW_MBEDTLS_VERSION "3.6.8")
++set(MKW_MBEDTLS_SHA256 "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b")

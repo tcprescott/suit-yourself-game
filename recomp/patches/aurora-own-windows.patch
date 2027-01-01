@@ -1,0 +1,116 @@
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -209,6 +209,8 @@
+ void aurora_set_timescale(float scale);
+ 
+ SDL_Window* aurora_get_window();
++// Keeps aurora_update from waiting for an event while the window is minimized, for programs with other windows.
++void aurora_set_events_while_paused(bool value);
+ AuroraWindowSize aurora_get_window_size();
+ 
+ AuroraBackend aurora_get_backend();
+--- a/include/aurora/imgui_config.h
++++ b/include/aurora/imgui_config.h
+@@ -2,6 +2,16 @@
+ 
+ #define IMGUI_DISABLE_DEFAULT_FILE_FUNCTIONS 1
+ 
++// ImGui's current context, which is one for the whole program, unless a thread sets t_context to use another. That
++// lets the thread that draws windows of its own do so while the render worker draws the game's context.
++struct ImGuiContext;
++namespace aurora_imgui {
++extern ImGuiContext* g_context;
++extern thread_local ImGuiContext** t_context;
++inline ImGuiContext*& current() { return t_context != nullptr ? *t_context : g_context; }
++} // namespace aurora_imgui
++#define GImGui (aurora_imgui::current())
++
+ typedef struct SDL_IOStream SDL_IOStream;
+ typedef SDL_IOStream* ImFileHandle;
+ typedef unsigned long long ImU64;
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -516,7 +516,8 @@
+   // A display copy (the XFB) is what reaches the screen; post-copy EFB draws must not leak in.
+   webgpu::TextureWithSampler presentSource = webgpu::present_source();
+   gfx::TextureHandle displayCopy;
+-  if (gx::g_gxState.displayCopyProduced && gx::g_gxState.displayCopyTexture) {
++  // Without a new one the last stays: a paused game presents frames in which it draws nothing.
++  if (gx::g_gxState.displayCopyTexture) {
+     displayCopy = gx::g_gxState.displayCopyTexture;
+     presentSource.texture = displayCopy->texture;
+     presentSource.view = displayCopy->sampleTextureView;
+@@ -1026,6 +1027,7 @@
+ 
+ void aurora_set_log_level(AuroraLogLevel level) { aurora::g_config.logLevel = level; }
+ 
++void aurora_set_events_while_paused(bool value) { aurora::window::set_events_while_paused(value); }
+ void aurora_set_pause_on_focus_lost(bool value) { aurora::g_config.pauseOnFocusLost = value; }
+ 
+ void aurora_set_display_mode(AuroraDisplayMode mode) { aurora::window::set_display_mode(mode); }
+--- a/lib/imgui_config.cpp
++++ b/lib/imgui_config.cpp
+@@ -4,6 +4,11 @@
+ 
+ #include <cstdint>
+ 
++namespace aurora_imgui {
++ImGuiContext* g_context = nullptr;
++thread_local ImGuiContext** t_context = nullptr;
++} // namespace aurora_imgui
++
+ ImFileHandle ImFileOpen(const char* filename, const char* mode) {
+   if (filename == nullptr || mode == nullptr) {
+     return nullptr;
+--- a/lib/window.cpp
++++ b/lib/window.cpp
+@@ -343,6 +343,8 @@
+   SDL_DestroySurface(iconSurface);
+ }
+ 
++bool g_eventsWhilePaused = false;
++
+ bool targets_primary_window(const SDL_Event* event) noexcept {
+   const SDL_Window* eventWindow = SDL_GetWindowFromEvent(event);
+   return eventWindow == nullptr || eventWindow == g_window;
+@@ -426,7 +428,7 @@
+ 
+   switch (event.type) {
+   case SDL_EVENT_KEY_DOWN:
+-    if (is_alt_enter_event(event)) {
++    if (primaryWindow && is_alt_enter_event(event)) {
+       set_display_mode(get_fullscreen() ? AURORA_DISPLAY_MODE_WINDOWED : AURORA_DISPLAY_MODE_BORDERLESS);
+       g_nativeResizePending.store(true, std::memory_order_release);
+     }
+@@ -563,7 +565,11 @@
+   gamepad::set_mouse_scroll(0, 0);
+   if (is_paused()) {
+     ZoneScopedN("SDL_WaitEvent (paused)");
+-    if (SDL_WaitEvent(&event)) {
++    if (g_eventsWhilePaused) {
++      if (SDL_WaitEventTimeout(&event, 15)) {
++        process_event(event);
++      }
++    } else if (SDL_WaitEvent(&event)) {
+       process_event(event);
+     } else {
+       Log.warn("SDL_WaitEvent failed: {}", SDL_GetError());
+@@ -795,6 +801,8 @@
+ 
+ SDL_Renderer* get_sdl_renderer() { return g_renderer; }
+ 
++void set_events_while_paused(bool value) noexcept { g_eventsWhilePaused = value; }
++
+ bool is_paused() noexcept {
+   if (!is_presentable()) {
+     return true;
+--- a/lib/window.hpp
++++ b/lib/window.hpp
+@@ -38,6 +38,7 @@
+ const AuroraEvent* poll_events();
+ SDL_Window* get_sdl_window();
+ SDL_Renderer* get_sdl_renderer();
++void set_events_while_paused(bool value) noexcept;
+ bool is_paused() noexcept;
+ bool is_presentable() noexcept;
+ // Started hidden and never shown: frames render offscreen and are not presented.

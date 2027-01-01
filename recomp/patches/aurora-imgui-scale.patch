@@ -1,0 +1,16 @@
+--- a/lib/imgui.cpp
++++ b/lib/imgui.cpp
+@@ -196,9 +196,11 @@
+ 
+ void new_frame(const AuroraWindowSize& size) noexcept {
+   ZoneScoped;
++  // Divided as doubles: with -ffast-math, 1280.f / 1280.f gives 0.99999994, and the clip rectangles that
++  // are scaled by it then leave out the window's last column and row.
+   ImVec2 framebufferScale{
+-      size.width > 0 ? static_cast<float>(size.native_fb_width) / static_cast<float>(size.width) : 1.0f,
+-      size.height > 0 ? static_cast<float>(size.native_fb_height) / static_cast<float>(size.height) : 1.0f,
++      size.width > 0 ? static_cast<float>(static_cast<double>(size.native_fb_width) / size.width) : 1.0f,
++      size.height > 0 ? static_cast<float>(static_cast<double>(size.native_fb_height) / size.height) : 1.0f,
+   };
+   ImVec2 displaySize{static_cast<float>(size.width), static_cast<float>(size.height)};
+ 

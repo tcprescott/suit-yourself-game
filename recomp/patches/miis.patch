@@ -1,0 +1,80 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index 38aa250..065f1cd 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -408,4 +408,7 @@ endif()
+ set(FETCHCONTENT_SOURCE_DIR_LUAU "${CMAKE_CURRENT_LIST_DIR}/scripting/luau" CACHE PATH "" FORCE)
+ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/scripting" "${CMAKE_BINARY_DIR}/scripting" EXCLUDE_FROM_ALL)
++# Miis, and the Mii maker. setup.sh puts libs/mii and libs/miimaker here.
++add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/mii" "${CMAKE_BINARY_DIR}/mii" EXCLUDE_FROM_ALL)
++add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/miimaker" "${CMAKE_BINARY_DIR}/miimaker" EXCLUDE_FROM_ALL)
+ 
+ # The board editor. setup.sh puts libs/boardfile and libs/boardeditor here.
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+index 9340a87..7c9289b 100644
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -239,4 +239,5 @@ function(mkw_configure_product target)
+     target_compile_features(${target} PRIVATE cxx_std_20)
+     mkw_apply_common_compile_options(${target})
++    target_link_libraries(${target} PRIVATE miimaker mii)
+     target_link_libraries(${target} PRIVATE
+         mkw_platform scripting mkw_base_shared mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls)
+diff --git a/runtime/cmake/RuntimeLibrary.cmake b/runtime/cmake/RuntimeLibrary.cmake
+index eb022a1..e4e8142 100644
+--- a/runtime/cmake/RuntimeLibrary.cmake
++++ b/runtime/cmake/RuntimeLibrary.cmake
+@@ -63,4 +63,5 @@ endfunction()
+ # scope is PRIVATE for a compiled target and INTERFACE for the imported archive.
+ function(mkw_runtime_link_dependencies target scope)
++    target_link_libraries(${target} ${scope} miimaker mii)
+     target_link_libraries(${target} ${scope}
+         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+index ebee5e7..19f509c 100644
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -70,4 +70,5 @@
+ #include "ppc_runtime.h"
+ #include "aurora_events.h"
++#include "fs_miis.h"
+ #include "fs_mods.h"
+ #include "prepare_shaders.h"
+@@ -1863,4 +1864,5 @@ int RuntimeMain(int argc, char** argv) {
+         g_auroraInitialized.store(true, std::memory_order_release);
+         FsMods::Load();
++        if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsMiis::Load();
+         if (!g_headless) FS_PrepareShaders();
+         GxWorker::SetWaitCallback(GuestWait::ServiceGuestTiming);
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 8bee876..b6601e4 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -2,4 +2,5 @@
+ #include "settings_overlay.h"
+ #include "fs_input.h"
++#include "fs_miis.h"
+ #include "fs_mods.h"
+ #include "settings_scale.h"
+@@ -1979,4 +1980,9 @@ float DrawTopBar() {
+         ImGui::EndMenu();
+     }
++    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa && beginMenu("Miis")) {
++        FsMiis::DrawSettings();
++        if (BoardEditor::IsOpen()) SetTopBarVisible(false); // the Mii maker was opened
++        ImGui::EndMenu();
++    }
+ 
+     const std::string audioLabel = g_audioMuted
+@@ -2120,4 +2126,5 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+     BoardEditor::BetweenFrames();
+     for (const AuroraEvent* ev = events; ev->type != AURORA_NONE; ++ev) {
++        if (ev->type == AURORA_SDL_EVENT) FsMiis::HandleEvent(ev->sdl);
+         if (ev->type == AURORA_CONTROLLER_ADDED || ev->type == AURORA_CONTROLLER_REMOVED) {
+             g_configuredControllerIndices.fill(std::numeric_limits<int32_t>::min());
+@@ -2219,4 +2226,5 @@ void Draw() noexcept {
+     }
+     DrawFpsOverlay(menuHeight);
++    FsMiis::DrawNotice();
+     ApplyInputBlockState();
+     DrawStartupScreen();

@@ -1,0 +1,49 @@
+{
+  "llvm": {
+    "linux-x64": ["https://github.com/mstorsjo/llvm-mingw/releases/download/20260616/llvm-mingw-20260616-ucrt-ubuntu-22.04-x86_64.tar.xz", "534b92e067b22a6b4441f48ae9240a3341b17825d04d577eab0cf85c44b4deda"],
+    "windows-x64": ["https://github.com/mstorsjo/llvm-mingw/releases/download/20260616/llvm-mingw-20260616-ucrt-x86_64.zip", "b9b68a4d276e16fa25802aaba458e4638f64b3884c290aaccdc2d87083b6ca35"],
+    "macos-arm64": ["https://github.com/mstorsjo/llvm-mingw/releases/download/20260616/llvm-mingw-20260616-ucrt-macos-universal.tar.xz", "2cab02a2e964bd4aae981150a45985d07c657cfa8d244959eb9e2dcc5eedd7b1"]
+  },
+  "python": {
+    "linux-x64": ["https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz", "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7"],
+    "windows-x64": ["https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz", "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932"],
+    "macos-arm64": ["https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz", "d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8"]
+  },
+  "nodtool": {
+    "linux-x64": ["https://github.com/encounter/nod/releases/download/v2.0.0-alpha.12/nodtool-linux-x86_64", "ee8345c004248eb82a86dd0c6068e0fcf3dc75baf68d18fe949bf4589822f5a5"],
+    "windows-x64": ["https://github.com/encounter/nod/releases/download/v2.0.0-alpha.12/nodtool-windows-x86_64.exe", "f65de62c44f0ad5d179eff85bd1e92099713ffacbf717f651fb761129a25c7bc"],
+    "macos-arm64": ["https://github.com/encounter/nod/releases/download/v2.0.0-alpha.12/nodtool-macos-arm64", "524c0b27c0c4289e435df4474d288ea7e63d6a34814cc7c650231688dd1e53b4"]
+  },
+  "dawn": {
+    "linux-x64": "2a4523426ab9b3a8970b4e151c3b005304ad37c2c01bcff80c78fffe486fc768",
+    "macos-arm64": "c36e2ef9c7b9d395462973dbb62076c246b9e550ec7bcfc224171e8d42b02b83"
+  },
+  "fonts": {
+    "font_western.bin": ["https://raw.githubusercontent.com/dolphin-emu/dolphin/2509/Data/Sys/GC/font_western.bin", "4ad991be2b0aa305f09b90a79fc50f57833b30b008890b5ef1336cc3d9d0bae0"],
+    "font_japanese.bin": ["https://raw.githubusercontent.com/dolphin-emu/dolphin/2509/Data/Sys/GC/font_japanese.bin", "38f9f59d505bc4e2d86b0196706195f33ad72b7fe9d029cf263072cde19d044f"],
+    "font-licenses.txt": ["https://raw.githubusercontent.com/dolphin-emu/dolphin/2509/Data/Sys/GC/font-licenses.txt", "5cf813ce581cbd1e8dc7d024f7190754842900d66300488bca6f1531fc1be86e"]
+  },
+  "appimage": {
+    "linux-x64": ["https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64", "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"]
+  },
+  "cppwinrt": {
+    "tool": ["https://api.nuget.org/v3-flatcontainer/microsoft.windows.cppwinrt/3.0.260818.1/microsoft.windows.cppwinrt.3.0.260818.1.nupkg", "a8993608ae9263a8288e1a1d9ee2684a5632f4acc59e1e89ddd86b3b889a7367"],
+    "contracts": ["https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.contracts/10.0.26100.1742/microsoft.windows.sdk.contracts.10.0.26100.1742.nupkg", "ac3ba102a2caec4043ee34070a87caa09a09c9eff679c689a21856bcb6831045"]
+  },
+  "vcruntime": {
+    "windows-x64": ["https://files.pythonhosted.org/packages/c2/6e/7ba5696e9d8c1bcb01352f06e441497c308e84f75aba598400646ab31ca7/msvc_runtime-14.51.36231-cp313-cp313-win_amd64.whl", "f3c3ac4f733a774f6ae209567e533bfde6f72dc1c10977733bfe09ce01e5b624"]
+  },
+  "nsis": {
+    "parts": ["https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip", "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8"],
+    "source": ["https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13-src.tar.bz2", "a8ffe024602d46b6d766f9e1ce30c324ad2a24daeacd3efc2642d436a0c157ac"]
+  },
+  "licenses": {
+    "Dawn.txt": ["https://raw.githubusercontent.com/encounter/dawn/v20260807.225922/LICENSE", "0493f897193af1796d5054659f45ec7d4c5af648fa67a99f01d30e55cc805abc"],
+    "DirectX-Shader-Compiler.txt": ["https://raw.githubusercontent.com/microsoft/DirectXShaderCompiler/v1.8.2505/LICENSE.TXT", "27a49e35d1da96eba18fba54bc882667ff0ff8c0254f16f2b6e165d605ba7df8"],
+    "nod-MIT.txt": ["https://raw.githubusercontent.com/encounter/nod/v2.0.0-alpha.12/LICENSE-MIT", "544ffe9befaefa6b59ab1fdde58789069ba7c1b65432bdea273a16b2117909b7"],
+    "dotnet.txt": ["https://raw.githubusercontent.com/dotnet/runtime/v8.0.22/LICENSE.TXT", "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310"],
+    "dotnet-third-party.txt": ["https://raw.githubusercontent.com/dotnet/runtime/v8.0.22/THIRD-PARTY-NOTICES.TXT", "97c1a7b3da6a4c6ad516448719f45114b41a4d4c5aa300a944476e2e4f5da438"],
+    "AppImage-runtime.txt": ["https://raw.githubusercontent.com/AppImage/type2-runtime/20251108/LICENSE", "aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c0ca1"],
+    "Apple-Public-Source-License.txt": ["https://raw.githubusercontent.com/apple-oss-distributions/xnu/xnu-11417.101.15/APPLE_LICENSE", "e5881019d8766c1e88a5fe1dbca4ba40c78011d41fcb18f6e9f50df60182685b"]
+  }
+}

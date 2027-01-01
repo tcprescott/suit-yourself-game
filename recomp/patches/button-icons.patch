@@ -1,0 +1,18 @@
+--- a/runtime/src/hle/gx/gx_texture.cpp
++++ b/runtime/src/hle/gx/gx_texture.cpp
+@@ -1,5 +1,7 @@
+ ﻿// gx_texture.cpp - Texture Object and TLUT Functions
+ #include "gx_internal.h"
++#include "guest_abi/guest_region.h"
++#include "fs_icons.h"
+ #include "runtime_log.h"
+ 
+ // Aurora's source layout supplies the identity carried by GXLoadTexObj.
+@@ -278,6 +280,7 @@
+                 oa, da, w, h, f, ws, wt, m, cpu ? cpu->pc : 0u, cpu ? cpu->lr : 0u);
+     }
+     const uint32_t canonicalDataAddr = CanonicalizeGxMainRamAddress(da);
++    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsIcons::TextureUsed(canonicalDataAddr, w, h, f);
+     InitTexObjSplit(oa, [=] {
+         std::lock_guard<std::mutex> guard(g_texObjMutex); GXTexObj* obj = CreateHostTexObj(oa); TexObjMeta& meta = GetTexObjMeta(oa);
+         meta.dataAddr=canonicalDataAddr; meta.width=(u16)w; meta.height=(u16)h; meta.format=f; meta.wrapS=ws; meta.wrapT=wt; meta.mipmap=(m!=0); meta.userData=0; meta.needsUpload=true;

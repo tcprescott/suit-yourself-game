@@ -1,0 +1,19 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -13,6 +13,7 @@
+ #include "aurora_events.h"
+ #include "fs_game_hold.h"
+ #include "fs_mii_maker.h"
++#include "fs_mods.h"
+ #include "tool_window.h"
+ #include "controller_button_names.h"
+ #include "controller_mapping_wizard.h"
+@@ -2130,6 +2131,7 @@
+         FsMenu::BetweenFrames(MenuScale(), ImGui::GetIO().DisplayFramebufferScale.x);
+     }
+     ToolWindow::UpdateAll();
++    FsMods::Watch();
+ }
+ 
+ void ReleaseControllers() noexcept {

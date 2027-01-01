@@ -1,0 +1,57 @@
+diff --git a/runtime/src/host_cpu_baseline.cpp b/runtime/src/host_cpu_baseline.cpp
+index f8ed1ce..5885579 100644
+--- a/runtime/src/host_cpu_baseline.cpp
++++ b/runtime/src/host_cpu_baseline.cpp
+@@ -255,3 +255,3 @@ void WriteStdErrEarly(const char* text) {
+ #if defined(_WIN32)
+-    ::MessageBoxA(nullptr, message.data, "WiiCompiled - Unsupported Processor",
++    ::MessageBoxA(nullptr, message.data, "Suit Yourself - Unsupported Processor",
+                   MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TASKMODAL);
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+index 19f509c..d7ff586 100644
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -73,2 +73,3 @@
+ #include "fs_mods.h"
++#include "fs_window_icon.h"
+ #include "prepare_shaders.h"
+@@ -93,2 +94,3 @@
+ #include <dolphin/vi.h>
++#include <SDL3/SDL_init.h>
+ #if !defined(_WIN32)
+@@ -1026,3 +1028,3 @@ void ShowRuntimeFatalPopup(std::string_view category, std::string_view details)
+             ::MultiByteToWideChar(CP_UTF8, 0, message.c_str(), -1, wide.data(), static_cast<int>(wide.size()));
+-            ::MessageBoxW(nullptr, wide.c_str(), L"WiiCompiled - Fatal Error",
++            ::MessageBoxW(nullptr, wide.c_str(), L"Suit Yourself - Fatal Error",
+                           MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TASKMODAL);
+@@ -1683,5 +1685,6 @@ int RuntimeMain(int argc, char** argv) {
+         auroraConfig.appName = RuntimeProduct::Active().displayName.data();
++        SDL_SetAppMetadata(auroraConfig.appName, nullptr, nullptr);    // the name in the Mac's menu bar
+ #if defined(__linux__)
+         SDL_SetHintWithPriority(SDL_HINT_APP_ID, RuntimeProduct::IsRetroRewind() ? "wiicompiled-retro-rewind"
+-                                                                               : "wiicompiled-base",
++                                                                               : "suit-yourself",
+                                 SDL_HINT_OVERRIDE);
+@@ -1866,2 +1869,4 @@ int RuntimeMain(int argc, char** argv) {
+         if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsMiis::Load();
++        if (!g_headless && ::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa)
++            FsWindowIcon::Show(aurora_get_window());
+         if (!g_headless) FS_PrepareShaders();
+diff --git a/runtime/src/product/base_product.cpp b/runtime/src/product/base_product.cpp
+index 926372f..aa0d348 100644
+--- a/runtime/src/product/base_product.cpp
++++ b/runtime/src/product/base_product.cpp
+@@ -7,3 +7,3 @@ const Descriptor& Active() noexcept {
+         Kind::BaseGame,
+-        "WiiCompiled",
++        "Suit Yourself",
+     };
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index aac626a..7008387 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -1846,3 +1846,3 @@ void DrawStartupScreen() {
+         ImGui::SetWindowFontScale(1.25f);
+-        constexpr const char* kTitle = "WiiCompiled";
++        constexpr const char* kTitle = "Suit Yourself";
+         const ImVec2 titleSize = ImGui::CalcTextSize(kTitle);

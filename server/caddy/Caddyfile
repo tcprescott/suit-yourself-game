@@ -1,0 +1,11 @@
+# Nothing logs requests, not even failed ones: they would have players' addresses, names and room codes in them.
+{
+	log default {
+		exclude http.log.error http.handlers.reverse_proxy
+	}
+}
+{$DOMAIN} {
+	reverse_proxy 127.0.0.1:24517 {
+		stream_close_delay 3h  # Changing this file doesn't end matches.
+	}
+}

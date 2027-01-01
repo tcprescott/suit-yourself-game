@@ -1,0 +1,55 @@
+diff --git a/runtime/src/hle/storage/dvd.cpp b/runtime/src/hle/storage/dvd.cpp
+index e93721a..c5b5c37 100644
+--- a/runtime/src/hle/storage/dvd.cpp
++++ b/runtime/src/hle/storage/dvd.cpp
+@@ -1,6 +1,7 @@
+ #include "fs_mods.h"
+ #include "hle_stubs.h"
+ #include "custom_boards.h"
++#include "fs_board_media.h"
+ #include "isa/big_endian.h"
+ #include "hle/dvd_contract.h"
+ #include "hle/dvd_stream_cache.h"
+@@ -134,6 +135,11 @@ static bool ReadToGuest(const DVDFileEntry& entry, uint32_t offset, uint32_t len
+         CopyToGuestAsDma(dest, board + offset, length);
+         return true;
+     }
++    std::vector<uint8_t> media;
++    if (BoardMedia::ReadDiscFile(entry.dvdPath, offset, length, media)) {
++        CopyToGuestAsDma(dest, media.data(), length);
++        return true;
++    }
+ #ifdef _WIN32
+     if (entry.discStream) {
+         static DvdReadContract::StreamCache cache;
+@@ -443,6 +449,7 @@ static bool ResolveAbsRead(uint32_t offset, uint32_t length, AbsReadResult& out)
+ 
+     const DVDFileEntry& entry = g_fileEntries[extent->entryIndex];
+     const uint32_t fileOffset = static_cast<uint32_t>(effectiveOffset - extent->startBytes);
++    if (fileOffset > entry.size) return false;    // a file that DvdSetFileSize made smaller
+     uint32_t readLength = length;
+     if (readLength == 0 || fileOffset + readLength > entry.size) {
+         readLength = entry.size - fileOffset;
+@@ -769,6 +776,14 @@ static void BuildAndPublishRuntimeFst(size_t vanillaEntryCount) {
+     }
+ }
+ 
++void DvdSetFileSize(const std::string& dvdPath, uint32_t size) {
++    const auto it = g_pathToEntry.find(NormalizePath(dvdPath));
++    if (it == g_pathToEntry.end()) return;
++    g_fileEntries[it->second].size = size;
++    // The size in the FST entry: 12 bytes each, {type and name, place, size}.
++    Memory::Write32(Memory::Read32(0x80000038u) + static_cast<uint32_t>(it->second) * 12u + 8u, size);
++}
++
+ extern "C" const char* DVDResolveHostPathForTest(const char* dvdPath)
+ {
+     static std::string resolved;
+@@ -890,6 +905,7 @@ extern "C" void DVDInit_8015EA1C()
+ 
+     // Room for custom boards; their contents come later.
+     for (const std::string& file : CustomBoards::DiscFiles()) RegisterFileEntry(file, file, CustomBoards::kDiscFileSize);
++    for (const auto& file : BoardMedia::DiscFiles()) RegisterFileEntry(file.path, file.path, file.room);
+ 
+     // Load FST mapping so real files keep their physical disc extents.
+     LoadFstIndex();

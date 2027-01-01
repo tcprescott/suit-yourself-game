@@ -1,0 +1,584 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index 065f1cd..15145c5 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -422,6 +422,37 @@ if(NOT TARGET boardsettings)
+ endif()
+ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/boardeditor" "${CMAKE_BINARY_DIR}/boardeditor" EXCLUDE_FROM_ALL)
+ 
++# The menu bar of macOS is the one source in Objective-C++. When it doesn't compile, or with FS_NATIVE_MENU=OFF, the
++# game is built without it, and F10 still shows the menu bar in the window.
++if(MKW_PLATFORM_MACOS)
++    # It is built as a C++ file with an option for the compiler: after enable_language(OBJCXX) here, SDL's
++    # Objective-C files got the options of C++ and failed.
++    option(FS_NATIVE_MENU "Put the menus in the menu bar of macOS" ON)
++    set(FS_MENU_MAC_SOURCE "${CMAKE_BINARY_DIR}/fs_menu_mac.cpp")
++    if(FS_NATIVE_MENU)
++        file(WRITE "${FS_MENU_MAC_SOURCE}" "#include \"${CMAKE_CURRENT_LIST_DIR}/src/fs_menu_mac.mm\"\n")
++        set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
++        try_compile(FS_NATIVE_MENU_COMPILES "${CMAKE_BINARY_DIR}/fs_menu_mac_check"
++            SOURCES "${FS_MENU_MAC_SOURCE}"
++            CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${CMAKE_CURRENT_LIST_DIR}/include"
++            COMPILE_DEFINITIONS -std=c++20 -x objective-c++ -fobjc-arc
++            OUTPUT_VARIABLE FS_NATIVE_MENU_OUTPUT)
++        unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
++        if(NOT FS_NATIVE_MENU_COMPILES)
++            message(WARNING "fs_menu_mac.mm doesn't compile, so the menus stay in the window:\n${FS_NATIVE_MENU_OUTPUT}")
++        endif()
++    endif()
++    if(NOT FS_NATIVE_MENU OR NOT FS_NATIVE_MENU_COMPILES)
++        file(WRITE "${FS_MENU_MAC_SOURCE}" "namespace FsMenu { void InstallNativeBar() {} }\n")
++    endif()
++    add_library(fs_menu_mac STATIC EXCLUDE_FROM_ALL "${FS_MENU_MAC_SOURCE}")
++    set_target_properties(fs_menu_mac PROPERTIES UNITY_BUILD OFF)
++    target_include_directories(fs_menu_mac PRIVATE include)
++    target_compile_features(fs_menu_mac PRIVATE cxx_std_20)
++    target_compile_options(fs_menu_mac PRIVATE "SHELL:-x objective-c++" -fobjc-arc)
++    target_link_libraries(fs_menu_mac PUBLIC "-framework Cocoa")
++endif()
++
+ # Runtime sources. CONFIGURE_DEPENDS costs one glob re-check per build (measured
+ # at ~55 ms across the 100+ globs this build already re-verifies for SDL), and it
+ # buys correctness: without it, a newly added src/*.cpp that is not referenced by
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+index 7c9289b..46d50dd 100644
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -252,9 +252,13 @@ function(mkw_configure_product target)
+     endif()
+     if(MKW_PLATFORM_MACOS)
+         target_link_libraries(${target} PRIVATE
+-            "${MKW_IOKIT_FRAMEWORK}" "${MKW_COREFOUNDATION_FRAMEWORK}" "${MKW_COREAUDIO_FRAMEWORK}")
++            "${MKW_IOKIT_FRAMEWORK}" "${MKW_COREFOUNDATION_FRAMEWORK}" "${MKW_COREAUDIO_FRAMEWORK}" fs_menu_mac)
+         target_link_options(${target} PRIVATE
+             "LINKER:-U,_OBJC_CLASS_$_MTLLogStateDescriptor")
++        # The name for the menu bar and the Dock, inside the program because it has no app bundle.
++        set(FS_INFO_PLIST "${MKW_RUNTIME_SOURCE_DIR}/resources/Info.plist")
++        target_link_options(${target} PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${FS_INFO_PLIST}")
++        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${FS_INFO_PLIST}")
+     endif()
+     if(EXISTS "${MKW_AURORA_DIR}/cmake/AuroraCopyRuntimeDLLs.cmake")
+         include("${MKW_AURORA_DIR}/cmake/AuroraCopyRuntimeDLLs.cmake")
+diff --git a/runtime/cmake/RuntimeLibrary.cmake b/runtime/cmake/RuntimeLibrary.cmake
+index e4e8142..7ba1276 100644
+--- a/runtime/cmake/RuntimeLibrary.cmake
++++ b/runtime/cmake/RuntimeLibrary.cmake
+@@ -76,7 +76,7 @@ function(mkw_runtime_link_dependencies target scope)
+     endif()
+     if(MKW_PLATFORM_MACOS)
+         # CoreAudio framework is required for automatic music muting on macOS.
+-        target_link_libraries(${target} ${scope} "${MKW_COREAUDIO_FRAMEWORK}")
++        target_link_libraries(${target} ${scope} "${MKW_COREAUDIO_FRAMEWORK}" fs_menu_mac)
+         if(MKW_PLATFORM_MACOS_X86_64)
+             # libco is used by Intel macOS. Apple Silicon uses the local
+             # x18-safe assembly backend and therefore does not define mkw::libco.
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index ee03909..81e1c85 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -1,8 +1,9 @@
+ #include "guest_abi/guest_region.h"
+ #include "settings_overlay.h"
+ #include "fs_input.h"
++#include "fs_menu.h"
+ #include "fs_miis.h"
+-#include "fs_mods.h"
++#include "fs_settings.h"
+ #include "fs_title_label.h"
+ #include "settings_scale.h"
+ #include "gx_worker.h"
+@@ -85,7 +86,6 @@ const char* GraphicsApiDisplayName() {
+     return "Unknown";
+ }
+ 
+-bool g_topBarVisible = false;
+ bool g_exitPromptOpen = false;
+ bool g_restartPromptOpen = false;
+ bool g_rumbleEnabled = RuntimeConfigFile::RumbleEnabled(true);
+@@ -245,13 +245,6 @@ std::string NativeBindingConfig(uint32_t binding) {
+ }
+ 
+ 
+-void SetTopBarVisible(bool visible) {
+-    if (g_topBarVisible == visible) {
+-        return;
+-    }
+-    g_topBarVisible = visible;
+-}
+-
+ void ApplyConfiguredMappings() {
+     for (uint32_t port = 0; port < PAD_MAX_CONTROLLERS; ++port) {
+         const int32_t controllerIndex = PADGetIndexForPort(port);
+@@ -1082,6 +1075,12 @@ void DrawControllerSettings() {
+     DrawRumbleSettings();
+ }
+ 
++void SetMuted(bool muted) {
++    g_audioMuted = muted;
++    AudioBackend::Instance().SetMuted(muted);
++    RuntimeConfigFile::SetAudioMuted(muted);
++}
++
+ void DrawAudioSettings() {
+     ImGui::SetNextItemWidth(Scaled(220.0f));
+     if (ImGui::SliderInt("Master", &g_audioVolumePercent, 0, 100, "%d%%")) {
+@@ -1110,10 +1109,7 @@ void DrawAudioSettings() {
+         RuntimeConfigFile::SetVoicesVolume(volume);
+     }
+     const float labelColumn = ImGui::GetCursorPosX() + ImGui::CalcItemWidth();
+-    if (ImGui::Checkbox("Mute", &g_audioMuted)) {
+-        AudioBackend::Instance().SetMuted(g_audioMuted);
+-        RuntimeConfigFile::SetAudioMuted(g_audioMuted);
+-    }
++    if (ImGui::Checkbox("Mute", &g_audioMuted)) SetMuted(g_audioMuted);
+     ImGui::SameLine();
+     DrawKeyBinding("Mute shortcut", g_muteHotkey, RebindKind::MuteHotkey, 0,
+                    std::max(Scaled(60.0f), labelColumn - ImGui::GetCursorPosX()));
+@@ -1159,24 +1155,59 @@ void DrawAudioSettings() {
+     }
+ }
+ 
++std::string FrameRateLabel(uint32_t frameRate) {
++    if (frameRate == 0) {
++        return "Default";
++    }
++    if (frameRate == AURORA_INTERPOLATION_DISPLAY_RATE) {
++        const double refreshRate = aurora_get_display_refresh_rate();
++        return refreshRate > 0.0 ? "My monitor (" + std::to_string(std::lround(refreshRate)) + " FPS)" : "My monitor";
++    }
++    return std::to_string(frameRate) + " FPS";
++}
++
++void SetFrameRate(uint32_t frameRate) {
++    if (frameRate == g_frameRate) return;
++    g_frameRate = frameRate;
++    GX_SYNC_INLINE();
++    aurora_set_frame_interpolation_fps(g_frameRate);
++    RuntimeConfigFile::SetFrameInterpolationFps(g_frameRate);
++    if (aurora_get_display_mode() == AURORA_DISPLAY_MODE_EXCLUSIVE) {
++        // Re-apply exclusive mode so the display refresh tracks the new target.
++        aurora_set_display_mode(AURORA_DISPLAY_MODE_EXCLUSIVE);
++    }
++}
++
++void SetWidescreen(bool widescreen) {
++    if (widescreen == g_widescreen) return;
++    g_widescreen = widescreen;
++    RuntimeConfigFile::SetWidescreen(widescreen);
++}
++
++void SetForceAspect(bool force) {
++    g_forceAspect = force;
++    SetMkwForceAspect(force);
++    RuntimeConfigFile::SetForceAspect(force);
++}
++
+ void DrawGraphicsSettings() {
+     g_displayMode = static_cast<int>(aurora_get_display_mode());
+-    if (ImGui::BeginCombo("Aspect ratio (restart required)", g_widescreen ? "16:9" : "4:3")) {
+-        if (ImGui::Selectable("16:9", g_widescreen)) {
+-            g_widescreen = true;
+-            RuntimeConfigFile::SetWidescreen(true);
+-        }
+-        if (ImGui::Selectable("4:3", !g_widescreen)) {
+-            g_widescreen = false;
+-            RuntimeConfigFile::SetWidescreen(false);
+-        }
++    const auto resolution = std::ranges::find_if(kResolutions, [](const ResolutionItem& item) {
++        return std::fabs(item.scale - g_resolutionScale) < 0.001f;
++    });
++    if (ImGui::BeginCombo("Resolution", resolution != kResolutions.end() ? resolution->label : "Custom")) {
++        for (const ResolutionItem& item : kResolutions)
++            if (ImGui::Selectable(item.label, resolution != kResolutions.end() && item.scale == resolution->scale))
++                SetResolutionScale(item.scale);
+         ImGui::EndCombo();
+     }
+-    if (ImGui::Checkbox("Force aspect ratio", &g_forceAspect)) {
+-        SetMkwForceAspect(g_forceAspect);
+-        RuntimeConfigFile::SetForceAspect(g_forceAspect);
++    if (ImGui::BeginCombo("Aspect ratio (restart required)", g_widescreen ? "16:9" : "4:3")) {
++        if (ImGui::Selectable("16:9", g_widescreen)) SetWidescreen(true);
++        if (ImGui::Selectable("4:3", !g_widescreen)) SetWidescreen(false);
++        ImGui::EndCombo();
+     }
+-    ImGui::TextDisabled("Keep the current aspect ratio with black bars when the window has another shape.");
++    if (ImGui::Checkbox("Keep aspect ratio", &g_forceAspect)) SetForceAspect(g_forceAspect);
++    ImGui::TextDisabled("Shows black bars when the window has another shape, instead of stretching the image.");
+     ImGui::Separator();
+     struct EffectFlag {
+         const char* label;
+@@ -1218,28 +1249,17 @@ void DrawGraphicsSettings() {
+     if (g_displayMode == AURORA_DISPLAY_MODE_EXCLUSIVE) {
+         ImGui::TextDisabled("Requests the native-resolution display mode closest to the selected framerate.");
+     }
+-    const auto frameRateLabel = [](uint32_t frameRate) -> std::string {
+-        if (frameRate == 0) {
+-            return "default";
+-        }
+-        if (frameRate == AURORA_INTERPOLATION_DISPLAY_RATE) {
+-            const double refreshRate = aurora_get_display_refresh_rate();
+-            return refreshRate > 0.0 ? "My monitor (" + std::to_string(std::lround(refreshRate)) + " FPS)" : "My monitor";
+-        }
+-        return std::to_string(frameRate) + " FPS";
+-    };
+-    bool frameRateChanged = false;
++    uint32_t newFrameRate = g_frameRate;
+     const auto offerFrameRate = [&](uint32_t frameRate) {
+         const bool selected = g_frameRate == frameRate;
+-        if (ImGui::Selectable(frameRateLabel(frameRate).c_str(), selected)) {
+-            frameRateChanged = !selected;
+-            g_frameRate = frameRate;
++        if (ImGui::Selectable(FrameRateLabel(frameRate).c_str(), selected)) {
++            newFrameRate = frameRate;
+         }
+         if (selected) {
+             ImGui::SetItemDefaultFocus();
+         }
+     };
+-    if (ImGui::BeginCombo("framerate", frameRateLabel(g_frameRate).c_str())) {
++    if (ImGui::BeginCombo("Frame rate", FrameRateLabel(g_frameRate).c_str())) {
+         for (const uint32_t frameRate : kFrameRates) {
+             offerFrameRate(frameRate);
+         }
+@@ -1249,15 +1269,7 @@ void DrawGraphicsSettings() {
+         }
+         ImGui::EndCombo();
+     }
+-    if (frameRateChanged) {
+-        GX_SYNC_INLINE();
+-        aurora_set_frame_interpolation_fps(g_frameRate);
+-        RuntimeConfigFile::SetFrameInterpolationFps(g_frameRate);
+-        if (aurora_get_display_mode() == AURORA_DISPLAY_MODE_EXCLUSIVE) {
+-            // Re-apply exclusive mode so the display refresh tracks the new target.
+-            aurora_set_display_mode(AURORA_DISPLAY_MODE_EXCLUSIVE);
+-        }
+-    }
++    SetFrameRate(newFrameRate);
+     struct DelayChoice {
+         uint32_t ahead;
+         const char* label;
+@@ -1294,7 +1306,7 @@ void DrawGraphicsSettings() {
+     AuroraPictureTiming pictureTiming{};
+     aurora_get_picture_timing(&pictureTiming);
+     if (g_frameRate != 0 && pictureTiming.stride != 1) {
+-        ImGui::TextColored(kWarnColor, "This computer can't keep up, so there are fewer pictures for now. A lower resolution "
++        ImGui::TextColored(ImVec4(0.6f, 0.35f, 0.0f, 1.0f), "This computer can't keep up, so the frame rate is lower for now. A lower resolution "
+                                        "helps.");
+     }
+     ImGui::PopTextWrapPos();
+@@ -1912,115 +1924,6 @@ void DrawRestartPrompt() {
+     ImGui::EndPopup();
+ }
+ 
+-float DrawTopBar() {
+-    if (!g_topBarVisible) {
+-        return 0.0f;
+-    }
+-
+-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+-    ImGui::GetBackgroundDrawList()->AddRectFilled(viewport->Pos,
+-        ImVec2(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y),
+-        IM_COL32(0, 0, 0, 70));
+-    const float hintMargin = Scaled(10.0f);
+-    ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + viewport->Size.x * 0.5f,
+-                                 viewport->Pos.y + ImGui::GetFrameHeight() + hintMargin),
+-                            ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+-    ImGui::SetNextWindowBgAlpha(0.55f);
+-    if (ImGui::Begin("Settings input hint", nullptr,
+-                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+-                     ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+-                     ImGuiWindowFlags_NoFocusOnAppearing)) {
+-        for (const char* line : {"Settings open - game controls disabled.",
+-                                 "Press F10 to return to the game."}) {
+-            ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize(line).x) * 0.5f);
+-            ImGui::TextUnformatted(line);
+-        }
+-    }
+-    ImGui::End();
+-    if (!ImGui::BeginMainMenuBar()) return 0.0f;
+-    const float barScale = MenuBarScale(viewport->Size.x);
+-    ImGui::SetWindowFontScale(barScale);
+-    const auto beginMenu = [barScale](const char* label) {
+-        if (!ImGui::BeginMenu(label)) return false;
+-        // Popups inherit the compact bar font but use full-sized controls.
+-        ImGui::SetWindowFontScale(1.0f / barScale);
+-        return true;
+-    };
+-
+-    ImGui::TextUnformatted("WiiCompiled");
+-    ImGui::Separator();
+-    const auto resolutionIt = std::find_if(kResolutions.begin(), kResolutions.end(), [](const ResolutionItem& item) {
+-        return std::fabs(item.scale - g_resolutionScale) < 0.001f;
+-    });
+-    const char* resolutionLabel = resolutionIt != kResolutions.end() ? resolutionIt->label : "Custom";
+-    const std::string resolutionMenuLabel = std::string("Resolution: ") + resolutionLabel;
+-    if (beginMenu(resolutionMenuLabel.c_str())) {
+-        for (const auto& resolution : kResolutions) {
+-            const bool selected = std::fabs(resolution.scale - g_resolutionScale) < 0.001f;
+-            if (ImGui::MenuItem(resolution.label, nullptr, selected)) {
+-                SetResolutionScale(resolution.scale);
+-            }
+-        }
+-        ImGui::EndMenu();
+-    }
+-
+-    if (beginMenu("Graphics")) {
+-        DrawGraphicsSettings();
+-        ImGui::EndMenu();
+-    }
+-
+-    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, viewport->Size.y * 0.75f));
+-    if (beginMenu("Controller settings")) {
+-        DrawControllerSettings();
+-        // Nest capture under this menu so opening/closing the modal preserves
+-        // the settings popup and its current port and scroll position.
+-        DrawRebindPrompt();
+-        ImGui::EndMenu();
+-    }
+-
+-    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa && beginMenu("Mods")) {
+-        FsMods::DrawSettings();
+-        ImGui::EndMenu();
+-    }
+-    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa && beginMenu("Miis")) {
+-        FsMiis::DrawSettings();
+-        if (BoardEditor::IsOpen()) SetTopBarVisible(false); // the Mii maker was opened
+-        ImGui::EndMenu();
+-    }
+-
+-    const std::string audioLabel = g_audioMuted
+-        ? "Audio: Muted"
+-        : "Audio: " + std::to_string(g_audioVolumePercent) + "%";
+-    // Keep the popup ID stable while the Master slider changes the visible
+-    // label. Without the ### suffix, ImGui treats every new percentage as a
+-    // different menu and closes the popup on the first drag update.
+-    const std::string audioMenuLabel = audioLabel + "###AudioSettingsMenu";
+-    if (beginMenu(audioMenuLabel.c_str())) {
+-        DrawAudioSettings();
+-        DrawRebindPrompt();
+-        ImGui::EndMenu();
+-    }
+-
+-    const ImGuiStyle& style = ImGui::GetStyle();
+-    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa && ImGui::MenuItem("Board editor")) {
+-        BoardEditor::Open();
+-        SetTopBarVisible(false);
+-    }
+-    const float hideWidth = ImGui::CalcTextSize("Hide (F10)").x + style.FramePadding.x * 2.0f;
+-    const float exitWidth = ImGui::CalcTextSize("X").x + style.FramePadding.x * 2.0f;
+-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
+-                                  ImGui::GetWindowWidth() - hideWidth - exitWidth - style.ItemSpacing.x - Scaled(8.0f)));
+-    if (ImGui::MenuItem("Hide (F10)")) {
+-        SetTopBarVisible(false);
+-    }
+-    if (ImGui::MenuItem("X")) {
+-        g_exitPromptOpen = true;
+-    }
+-    const float height = ImGui::GetWindowHeight();
+-    ImGui::EndMainMenuBar();
+-    return height;
+-}
+-
+ // Steam's desktop layout maps B to Escape on Valve controllers.
+ bool ValveControllerConnected() {
+     int count = 0;
+@@ -2037,6 +1940,27 @@ bool IsToggleKey(const SDL_Event& event, SDL_Scancode code) {
+     return event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.scancode == code;
+ }
+ 
++bool HandleMenuKey(const SDL_KeyboardEvent& key) {
++    if ((key.mod & (SDL_KMOD_ALT | SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0 && FsMenu::BarShown()) return false;
++    switch (key.scancode) {
++    case SDL_SCANCODE_LEFT: return FsMenu::HandleKey(FsMenu::Key::Left);
++    case SDL_SCANCODE_RIGHT: return FsMenu::HandleKey(FsMenu::Key::Right);
++    case SDL_SCANCODE_UP: return FsMenu::HandleKey(FsMenu::Key::Up);
++    case SDL_SCANCODE_DOWN: return FsMenu::HandleKey(FsMenu::Key::Down);
++    case SDL_SCANCODE_RETURN:
++    case SDL_SCANCODE_KP_ENTER: return FsMenu::HandleKey(FsMenu::Key::Enter);
++    case SDL_SCANCODE_ESCAPE: return !g_exitPromptOpen && !g_restartPromptOpen && FsMenu::HandleKey(FsMenu::Key::Escape);
++    default: break;
++    }
++    // The letter on the key, wherever the keyboard's layout has it.
++    return key.key >= SDLK_A && key.key <= SDLK_Z && FsMenu::HandleLetter(static_cast<char>('a' + (key.key - SDLK_A)));
++}
++
++float MenuScale() {
++    const ImGuiIO& io = ImGui::GetIO();
++    return SettingsScale(io.DisplaySize.x, io.DisplaySize.y, aurora_get_window_size().scale, io.DisplayFramebufferScale.x);
++}
++
+ bool IsMouseActivity(const SDL_Event& event) {
+     switch (event.type) {
+     case SDL_EVENT_MOUSE_MOTION:
+@@ -2053,7 +1977,7 @@ bool IsMouseActivity(const SDL_Event& event) {
+ // the SDL cursor calls are safe here.
+ void UpdateCursorAutoHide() {
+     const bool shouldHide =
+-        !g_topBarVisible && !BoardEditor::IsOpen() && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;
++        !FsMenu::Active() && !g_exitPromptOpen && !BoardEditor::IsOpen() && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;
+     if (shouldHide == g_cursorHidden) {
+         return;
+     }
+@@ -2082,7 +2006,7 @@ void PersistDisplayModeIfChanged() {
+ 
+ void ApplyInputBlockState() {
+     const bool blocked = controller_mapping_wizard::IsActive() || g_rebind.active ||
+-                         g_exitPromptOpen || g_restartPromptOpen || g_topBarVisible || StartupScreenVisible() ||
++                         g_exitPromptOpen || g_restartPromptOpen || FsMenu::Active() || StartupScreenVisible() ||
+                          BoardEditor::IsOpen();
+     PADBlockInput(blocked);
+     InputBindings::SetInputBlocked(blocked);
+@@ -2120,6 +2044,9 @@ void InitializeRuntimeSettings() noexcept {
+     g_bootShaderWaitStart = {};
+     PADBlockInput(false);
+     InputBindings::SetInputBlocked(false);
++#if defined(__APPLE__)
++    FsMenu::InstallNativeBar();
++#endif
+ }
+ 
+ void HandleEvents(const AuroraEvent* events) noexcept {
+@@ -2150,30 +2077,34 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+             CompleteRebind(g_rebind.kind == RebindKind::Controller ? PAD_NATIVE_BUTTON_DISABLED
+                                                                   : static_cast<uint32_t>(PAD_KEY_INVALID));
+         }
+-        if (!g_rebind.active && IsToggleKey(ev->sdl, SDL_SCANCODE_F10)) {
+-            SetTopBarVisible(!g_topBarVisible);
++        if (!g_rebind.active && !g_exitPromptOpen && IsToggleKey(ev->sdl, SDL_SCANCODE_F10)) {
++            FsMenu::ToggleBar();
++            ApplyInputBlockState();
++            continue;
++        }
++        if (!g_rebind.active && ev->sdl.type == SDL_EVENT_KEY_DOWN && HandleMenuKey(ev->sdl.key)) {
+             ApplyInputBlockState();
++            continue;
+         }
+         if (!g_rebind.active && g_muteHotkey != PAD_KEY_INVALID &&
+             IsToggleKey(ev->sdl, static_cast<SDL_Scancode>(g_muteHotkey))) {
+-            g_audioMuted = !g_audioMuted;
+-            AudioBackend::Instance().SetMuted(g_audioMuted);
+-            RuntimeConfigFile::SetAudioMuted(g_audioMuted);
++            SetMuted(!g_audioMuted);
+         }
+         if (!g_rebind.active && IsToggleKey(ev->sdl, SDL_SCANCODE_ESCAPE)) {
+             if (g_restartPromptOpen) {
+                 g_restartPromptOpen = false;
+             } else if (g_exitPromptOpen) {
+                 g_exitPromptOpen = false;
+-            } else if (g_topBarVisible) {
+-                SetTopBarVisible(false);
+             } else if (::GuestRegion::Current() != ::GuestRegion::Id::FortuneStreetUsa && !ValveControllerConnected()) {
+-                // Fortune Street uses Escape to go back; it quits from the F10 bar.
++                // Fortune Street uses Escape to go back; it quits from the Game menu.
+                 g_exitPromptOpen = true;
+             }
+             ApplyInputBlockState();
+         }
+     }
++    if (!BoardEditor::IsOpen() && (FsMenu::Active() || g_exitPromptOpen) && ImGui::GetCurrentContext() != nullptr) {
++        FsMenu::BetweenFrames(MenuScale(), ImGui::GetIO().DisplayFramebufferScale.x);
++    }
+ }
+ 
+ void ReleaseControllers() noexcept {
+@@ -2207,23 +2138,21 @@ void Draw() noexcept {
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsTitleLabel::Draw();
+     BoardEditor::Draw();
+     float menuHeight = 0.0f;
+-    if (g_topBarVisible || g_exitPromptOpen || g_restartPromptOpen || controller_mapping_wizard::IsActive() ||
++    if (FsMenu::Active() || g_exitPromptOpen || g_restartPromptOpen || controller_mapping_wizard::IsActive() ||
+         (!BoardEditor::IsOpen() && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))) {
+         ImGuiIO& io = ImGui::GetIO();
+-        const float scale = SettingsScale(io.DisplaySize.x, io.DisplaySize.y, aurora_get_window_size().scale,
+-                                          io.DisplayFramebufferScale.x);
+-        const ImGuiStyle originalStyle = ImGui::GetStyle();
++        const float scale = MenuScale();
+         const float originalScale = io.FontGlobalScale;
+-        ImGui::GetStyle().ScaleAllSizes(scale);
+         io.FontGlobalScale *= scale;
+-        ImGui::PushFont(ImGui::GetFont());
+-        menuHeight = DrawTopBar();
++        FsMenu::PushStyle(scale);
++        menuHeight = FsMenu::Draw(scale);
+         DrawExitPrompt();
+         DrawRestartPrompt();
+         controller_mapping_wizard::Draw();
+         io.FontGlobalScale = originalScale;
+-        ImGui::PopFont();
+-        ImGui::GetStyle() = originalStyle;
++        FsMenu::PopStyle();
++    } else {
++        FsMenu::Draw(1.0f); // does what was chosen in the menu bar of macOS
+     }
+     if (!StartupScreenVisible()) {
+         DrawShaderCompilationStatus(menuHeight);
+@@ -2251,4 +2180,69 @@ void NotifyStrapInputAccepted() noexcept {
+ }
+ 
+ void AdvancePresentedFrame() noexcept { ++g_presentedFrame; }
++
++// For the menu bar; see fs_settings.h.
++FsMenu::Item FullScreenItem() {
++    const bool full = aurora_get_display_mode() != AURORA_DISPLAY_MODE_WINDOWED;
++    // The new mode is written to the configuration file by PersistDisplayModeIfChanged.
++    return FsMenu::Toggle("&Full screen", full, [full] {
++        aurora_set_display_mode(full ? AURORA_DISPLAY_MODE_WINDOWED : AURORA_DISPLAY_MODE_BORDERLESS);
++#if defined(__APPLE__)
++    }, "Option+Return");
++#else
++    }, "Alt+Enter");
++#endif
++}
++
++FsMenu::Item ResolutionMenu() {
++    std::vector<FsMenu::Item> items;
++    for (const ResolutionItem& item : kResolutions) {
++        items.push_back(FsMenu::Choice(item.label, std::fabs(item.scale - g_resolutionScale) < 0.001f,
++                                       [scale = item.scale] { SetResolutionScale(scale); }));
++    }
++    return FsMenu::Submenu("&Resolution", std::move(items));
++}
++
++FsMenu::Item FrameRateMenu() {
++    std::vector<FsMenu::Item> items;
++    const auto offer = [&items](uint32_t frameRate) {
++        items.push_back(FsMenu::Choice(FrameRateLabel(frameRate), frameRate == g_frameRate,
++                                       [frameRate] { SetFrameRate(frameRate); }));
++    };
++    for (const uint32_t frameRate : kFrameRates) offer(frameRate);
++    if (std::ranges::find(kFrameRates, g_frameRate) == kFrameRates.end()) offer(g_frameRate);
++    return FsMenu::Submenu("Frame r&ate", std::move(items));
++}
++
++FsMenu::Item AspectRatioMenu() {
++    return FsMenu::Submenu("Aspec&t ratio (after a restart)", {
++        FsMenu::Choice("16:9", g_widescreen, [] { SetWidescreen(true); }),
++        FsMenu::Choice("4:3", !g_widescreen, [] { SetWidescreen(false); }),
++    });
++}
++
++FsMenu::Item KeepAspectItem() {
++    return FsMenu::Toggle("&Keep aspect ratio", g_forceAspect, [] { SetForceAspect(!g_forceAspect); });
++}
++
++FsMenu::Item ShowFpsItem() {
++    return FsMenu::Toggle("&Show FPS", g_showFps, [] {
++        g_showFps = !g_showFps;
++        RuntimeConfigFile::SetShowFps(g_showFps);
++    });
++}
++
++FsMenu::Item MuteItem() {
++    return FsMenu::Toggle("&Mute", g_audioMuted, [] { SetMuted(!g_audioMuted); },
++                          g_muteHotkey != PAD_KEY_INVALID ? KeyBindingName(g_muteHotkey) : "");
++}
++
++void DrawControlsPage() { DrawControllerSettings(); }
++void DrawGraphicsPage() { DrawGraphicsSettings(); }
++void DrawSoundPage() {
++    DrawAudioSettings();
++    DrawRebindPrompt();
++}
++
++void AskToExit() { g_exitPromptOpen = true; }
+ } // namespace settings_overlay

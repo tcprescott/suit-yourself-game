@@ -1,0 +1,18 @@
+@font-face { font-family: "Nunito Sans"; src: url(fonts/nunito-sans.woff2) format("woff2"); font-weight: 200 1000; font-display: swap; }
+body { margin: 0; background: #eaf7ff; color: #17233f; font: 500 17px/1.5 "Nunito Sans", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+main { max-width: 720px; margin: 0 auto; padding: 24px 20px 48px; overflow-wrap: break-word; }
+h1, h2 { line-height: 1.2; }
+h2 { margin: 32px 0 8px; font-size: 22px; color: #1b5fb8; }
+p { margin: 8px 0; }
+ul { padding-left: 22px; }
+a { color: #1b5fb8; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 16px; }
+th, td { padding: 10px 12px 10px 0; border-top: 1px solid #a9c4de; text-align: left; vertical-align: top; }
+/* On a phone each row becomes a block. */
+@media (max-width: 560px) {
+  tr:first-child { display: none; }
+  tr, td { display: block; }
+  tr { border-top: 1px solid #a9c4de; padding: 10px 0; }
+  td { border: 0; padding: 2px 0; }
+  td:first-child { font-weight: 800; }
+}

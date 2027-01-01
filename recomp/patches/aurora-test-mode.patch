@@ -1,0 +1,163 @@
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 9079ea7..79eb40e 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -13,6 +13,7 @@
+ #include "gfx/depth_peek.hpp"
+ #include "gfx/recording.hpp"
+ #include "gfx/render_worker.hpp"
++#include "fs_test_shots.hpp"
+ #include "gx/command_processor.hpp"
+ #include "gx/fifo.hpp"
+ #include "gx/frame_interpolation.hpp"
+@@ -745,6 +746,7 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+         Log.info("Skipping present; window not presentable");
+       }
+ 
++      const auto testShot = canPresent ? fs_test_shots::take(encoder, currentTexture) : nullptr;
+       if (finalPresent) {
+         webgpu::gpu_prof::frame_end(encoder);
+       }
+@@ -754,6 +756,7 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+         ZoneScopedN("Queue Submit");
+         g_queue.Submit(1, &buffer);
+       }
++      fs_test_shots::save(testShot);
+       uint32_t pictureNumber = 0;
+       if (planned != nullptr) {
+         (sceneFirst ? submission.restNanos : submission.submitNanos) = gfx::presentation::now_nanos();
+diff --git a/lib/fs_test_shots.hpp b/lib/fs_test_shots.hpp
+new file mode 100644
+index 0000000..b592ac0
+--- /dev/null
++++ b/lib/fs_test_shots.hpp
+@@ -0,0 +1,106 @@
++// Fortune Street test mode: FS_TEST_SHOTS=folder saves the finished picture there once a second, as
++// PNG files named by the time since the first picture in tenths of a second.
++#pragma once
++
++#include "gfx/presentation.hpp"
++#include "logging.hpp"
++#include "webgpu/gpu.hpp"
++
++#include <SDL3/SDL_surface.h>
++
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <memory>
++#include <string>
++#include <thread>
++#include <vector>
++
++namespace aurora::fs_test_shots {
++
++struct Shot {
++  wgpu::Buffer buffer;
++  uint32_t width;
++  uint32_t height;
++  uint32_t stride;
++  bool bgra;
++  std::string path;
++};
++
++// Copies the picture if one is due. Call before the encoder is finished; pass the result to save() after submitting.
++inline std::shared_ptr<Shot> take(const wgpu::CommandEncoder& encoder, const wgpu::Texture& texture) {
++  static const char* const folder = std::getenv("FS_TEST_SHOTS");
++  if (folder == nullptr) {
++    return nullptr;
++  }
++  static const uint64_t start = gfx::presentation::now_nanos();
++  static uint64_t next = 0;
++  const uint64_t now = gfx::presentation::now_nanos();
++  if (now < next) {
++    return nullptr;
++  }
++  next = now + 1'000'000'000;
++
++  const auto format = texture.GetFormat();
++  const bool bgra = format == wgpu::TextureFormat::BGRA8Unorm || format == wgpu::TextureFormat::BGRA8UnormSrgb;
++  if (!bgra && format != wgpu::TextureFormat::RGBA8Unorm && format != wgpu::TextureFormat::RGBA8UnormSrgb) {
++    static constexpr Module Log{"fs_test_shots"};
++    Log.warn("cannot save pictures in format {}", static_cast<int>(format));
++    return nullptr;
++  }
++  char name[32];
++  std::snprintf(name, sizeof(name), "/%05llu.png", static_cast<unsigned long long>((now - start) / 100'000'000));
++  auto shot = std::make_shared<Shot>();
++  shot->width = texture.GetWidth();
++  shot->height = texture.GetHeight();
++  shot->stride = (shot->width * 4 + 255) & ~255u;
++  shot->bgra = bgra;
++  shot->path = std::string(folder) + name;
++  const wgpu::BufferDescriptor descriptor{
++      .usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst,
++      .size = uint64_t{shot->stride} * shot->height,
++  };
++  shot->buffer = webgpu::g_device.CreateBuffer(&descriptor);
++  const wgpu::TexelCopyTextureInfo source{.texture = texture};
++  const wgpu::TexelCopyBufferInfo target{
++      .layout = {.bytesPerRow = shot->stride, .rowsPerImage = shot->height},
++      .buffer = shot->buffer,
++  };
++  const wgpu::Extent3D extent{shot->width, shot->height, 1};
++  encoder.CopyTextureToBuffer(&source, &target, &extent);
++  return shot;
++}
++
++// Writes the picture on another thread, so that compressing it does not hold up the game.
++inline void save(std::shared_ptr<Shot> shot) {
++  if (shot == nullptr) {
++    return;
++  }
++  const uint64_t size = uint64_t{shot->stride} * shot->height;
++  shot->buffer.MapAsync(
++      wgpu::MapMode::Read, 0, size, wgpu::CallbackMode::AllowSpontaneous,
++      [shot, size](wgpu::MapAsyncStatus status, wgpu::StringView) {
++        if (status != wgpu::MapAsyncStatus::Success) {
++          return;
++        }
++        const auto* mapped = static_cast<const uint8_t*>(shot->buffer.GetConstMappedRange(0, size));
++        std::vector<uint8_t> pixels(mapped, mapped + size);
++        shot->buffer.Unmap();
++        std::thread([shot, pixels = std::move(pixels)]() mutable {
++          SDL_Surface* surface = SDL_CreateSurfaceFrom(
++              static_cast<int>(shot->width), static_cast<int>(shot->height),
++              shot->bgra ? SDL_PIXELFORMAT_BGRX32 : SDL_PIXELFORMAT_RGBX32, pixels.data(), static_cast<int>(shot->stride));
++          if (surface == nullptr) {
++            return;
++          }
++          // Rename when done, so that a .png file is always complete.
++          const std::string partial = shot->path + ".tmp";
++          if (SDL_SavePNG(surface, partial.c_str())) {
++            std::rename(partial.c_str(), shot->path.c_str());
++          }
++          SDL_DestroySurface(surface);
++        }).detach();
++      });
++}
++
++} // namespace aurora::fs_test_shots
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index f4d6a4e..4c050d6 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -5,6 +5,7 @@
+ #include <array>
+ #include <cmath>
+ #include <cstdint>
++#include <cstdlib>
+ #include <span>
+ #include <string>
+ #include <string_view>
+@@ -1163,7 +1164,9 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+       .surfaceConfiguration =
+           wgpu::SurfaceConfiguration{
+               .format = surfaceFormat,
+-              .usage = wgpu::TextureUsage::RenderAttachment,
++              .usage = std::getenv("FS_TEST_SHOTS") != nullptr
++                           ? wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc
++                           : wgpu::TextureUsage::RenderAttachment,
+               .width = size.native_fb_width,
+               .height = size.native_fb_height,
+               .presentMode = presentMode,

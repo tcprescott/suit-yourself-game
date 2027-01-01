@@ -1,0 +1,124 @@
+diff --git a/lib/dolphin/gx/GXAurora.cpp b/lib/dolphin/gx/GXAurora.cpp
+index 9508d2b..5a386e1 100644
+--- a/lib/dolphin/gx/GXAurora.cpp
++++ b/lib/dolphin/gx/GXAurora.cpp
+@@ -6,6 +6,8 @@
+ #include "gx.hpp"
+ #include "../../window.hpp"
+ 
++#include <algorithm>
++
+ #include "../../gfx/readback/readback.hpp"
+ #include "../../gx/fifo.hpp"
+ #include "../../gx/frame_interpolation.hpp"
+@@ -55,7 +57,7 @@ void AuroraGetSurfaceSize(u32* width, u32* height) {
+     *width = windowSize.native_fb_width;
+   }
+   if (height != nullptr) {
+-    *height = windowSize.native_fb_height;
++    *height = windowSize.native_fb_height - std::min(aurora::window::picture_top(), windowSize.native_fb_height);
+   }
+ }
+ 
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 4c050d6..49061b8 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -351,6 +351,9 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
+ 
+ Viewport calculate_present_viewport_for_aspect(uint32_t surface_width, uint32_t surface_height,
+                                                float content_aspect) noexcept {
++  // The rows at the top that the menu bar has.
++  const uint32_t top = std::min(window::picture_top(), surface_height);
++  surface_height -= top;
+   if (surface_width == 0 || surface_height == 0 || !(content_aspect > 0.f)) {
+     return {};
+   }
+@@ -367,7 +370,7 @@ Viewport calculate_present_viewport_for_aspect(uint32_t surface_width, uint32_t
+ 
+   return {
+       .left = static_cast<float>((surface_width - viewport_width) / 2),
+-      .top = static_cast<float>((surface_height - viewport_height) / 2),
++      .top = static_cast<float>(top + (surface_height - viewport_height) / 2),
+       .width = static_cast<float>(viewport_width),
+       .height = static_cast<float>(viewport_height),
+       .znear = 0.f,
+diff --git a/lib/window.cpp b/lib/window.cpp
+index 2d9f54f..aafae7b 100644
+--- a/lib/window.cpp
++++ b/lib/window.cpp
+@@ -74,6 +74,7 @@ std::atomic_bool g_nativeResizePending = false;
+ std::mutex g_pendingSurfaceMutex;
+ std::optional<AuroraWindowSize> g_pendingSwapchainSize;
+ std::atomic_bool g_pendingSurfaceRefresh = false;
++std::atomic<uint32_t> g_pictureTop{0};
+ std::atomic<AuroraDisplayMode> g_displayMode{AURORA_DISPLAY_MODE_WINDOWED};
+ std::atomic_uint64_t g_refreshPeriodNanos = 0;
+ #if defined(SDL_PLATFORM_ANDROID)
+@@ -751,6 +752,8 @@ AuroraWindowSize get_window_size() {
+          SDL_GetError());
+ 
+   int fb_w = native_fb_w;
++  const int window_h = native_fb_h;
++  native_fb_h = std::max(1, native_fb_h - static_cast<int>(picture_top())); // the part for the picture
+   int fb_h = native_fb_h;
+   const auto [baseW, baseH] = vi::configured_fb_size();
+   if (g_forceAspect169.load(std::memory_order_acquire) && native_fb_w > 0 && native_fb_h > 0) {
+@@ -792,7 +795,7 @@ AuroraWindowSize get_window_size() {
+       .fb_width = static_cast<uint32_t>(fb_w),
+       .fb_height = static_cast<uint32_t>(fb_h),
+       .native_fb_width = static_cast<uint32_t>(native_fb_w),
+-      .native_fb_height = static_cast<uint32_t>(native_fb_h),
++      .native_fb_height = static_cast<uint32_t>(window_h),
+       .scale = scale,
+   };
+ }
+@@ -971,6 +974,14 @@ void request_frame_buffer_resize() {
+   }
+ }
+ 
++uint32_t picture_top() noexcept { return g_pictureTop.load(std::memory_order_acquire); }
++
++void set_picture_top(uint32_t pixels) {
++  if (g_pictureTop.exchange(pixels, std::memory_order_acq_rel) != pixels) {
++    request_frame_buffer_resize();
++  }
++}
++
+ void set_frame_buffer_scale(float scale) {
+   if (scale < 0.f) {
+     scale = 0.f;
+@@ -1046,14 +1057,16 @@ bool get_present_aspect_ratio(float& aspect) noexcept {
+     // instead of re-entering SDL for a value the window procedure already knows.
+     uint32_t nativeWidth = 0;
+     uint32_t nativeHeight = 0;
+-    if (query_native_client_size(nativeWidth, nativeHeight) && nativeWidth > 0 && nativeHeight > 0) {
+-      aspect = static_cast<float>(nativeWidth) / static_cast<float>(nativeHeight);
++    if (query_native_client_size(nativeWidth, nativeHeight) && nativeWidth > 0 &&
++        nativeHeight > picture_top()) {
++      aspect = static_cast<float>(nativeWidth) / static_cast<float>(nativeHeight - picture_top());
+       return true;
+     }
+     int width = 0;
+     int height = 0;
+-    if (SDL_GetWindowSizeInPixels(g_window, &width, &height) && width > 0 && height > 0) {
+-      aspect = static_cast<float>(width) / static_cast<float>(height);
++    if (SDL_GetWindowSizeInPixels(g_window, &width, &height) && width > 0 &&
++        height > static_cast<int>(picture_top())) {
++      aspect = static_cast<float>(width) / static_cast<float>(height - static_cast<int>(picture_top()));
+       return true;
+     }
+   }
+diff --git a/lib/window.hpp b/lib/window.hpp
+index f62332b..947a256 100644
+--- a/lib/window.hpp
++++ b/lib/window.hpp
+@@ -66,5 +66,8 @@ void set_present_surface_fill(bool fill);
+ void lock_present_aspect_ratio(int width, int height);
+ void unlock_present_aspect_ratio();
+ bool get_present_aspect_ratio(float& aspect) noexcept;
++// Rows at the top of the window that the picture leaves free, for the menu bar.
++void set_picture_top(uint32_t pixels);
++uint32_t picture_top() noexcept;
+ void set_background_input(bool value);
+ }; // namespace aurora::window

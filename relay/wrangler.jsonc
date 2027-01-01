@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The page's address is https://NAME.ACCOUNT.workers.dev.
+  "name": "suit-yourself",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // The web page for phones. Everything else goes to src/index.ts.
+  "assets": { "directory": "public", "run_worker_first": ["/v*"] },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "LIST", "class_name": "RoomList" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["RoomList"] }],
+  // Per network address and minute. Cloudflare counts these; nothing is stored.
+  "ratelimits": [
+    { "name": "CREATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "JOIN_LIMIT", "namespace_id": "1002", "simple": { "limit": 40, "period": 60 } }
+  ],
+  "analytics_engine_datasets": [{ "binding": "STATS", "dataset": "suit_yourself_usage" }],
+  // Request logs would hold players' names and room codes.
+  "observability": { "enabled": false },
+
+  // A second copy, to try each change before the real one gets it.
+  "env": {
+    "staging": {
+      "name": "suit-yourself-staging",
+      "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "LIST", "class_name": "RoomList" }] },
+      "ratelimits": [
+        { "name": "CREATE_LIMIT", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } },
+        { "name": "JOIN_LIMIT", "namespace_id": "1004", "simple": { "limit": 40, "period": 60 } }
+      ],
+      "analytics_engine_datasets": [{ "binding": "STATS", "dataset": "suit_yourself_usage_staging" }]
+    }
+  }
+}

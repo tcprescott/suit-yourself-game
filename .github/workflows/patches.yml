@@ -1,0 +1,26 @@
+# Checks that all patches still apply together. Two of them can break each other without a merge conflict.
+name: Patches
+on:
+  pull_request:
+    paths: ["recomp/patches/**", "recomp/apply_patches.sh", ".github/workflows/patches.yml"]
+  push:
+    branches: [main]
+    paths: ["recomp/patches/**", "recomp/apply_patches.sh", ".github/workflows/patches.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Get WiiCompiled
+        run: |
+          commit=$(sed -n 's/^base=//p' recomp/setup.sh)
+          git clone -q --filter=blob:none https://github.com/patchzyy/Wiicompiled "$RUNNER_TEMP/wii"
+          git -C "$RUNNER_TEMP/wii" checkout -q "$commit"
+          git -C "$RUNNER_TEMP/wii" submodule update -q --init --depth 1 aurora-main
+      - name: Apply the patches
+        run: CLOUD_BUILD=1 recomp/apply_patches.sh "$RUNNER_TEMP/wii"

@@ -1,0 +1,16 @@
+--- a/lib/window.cpp
++++ b/lib/window.cpp
+@@ -200,8 +200,11 @@
+ 	float height = static_cast<float>(size.native_fb_height);
+ #ifdef AURORA_ENABLE_GX
+ 	const auto& source = webgpu::present_source();
+-	const auto viewport = webgpu::calculate_present_viewport(size.native_fb_width, size.native_fb_height,
+-		source.size.width, source.size.height);
++	float aspect = 0;
++	const auto viewport = get_present_aspect_ratio(aspect)
++		? webgpu::calculate_present_viewport_for_aspect(size.native_fb_width, size.native_fb_height, aspect)
++		: webgpu::calculate_present_viewport(size.native_fb_width, size.native_fb_height,
++			source.size.width, source.size.height);
+ 	left = viewport.left;
+ 	top = viewport.top;
+ 	width = viewport.width;

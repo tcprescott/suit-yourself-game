@@ -1,0 +1,72 @@
+# Tests the relay and the phone page. On main, it then puts them on Cloudflare: first the staging copy, and
+# the real one only if staging answers. Without the two Cloudflare secrets it only tests. See relay/README.md.
+name: Relay
+on:
+  pull_request:
+    paths: ["relay/**", "libs/netplay/**", ".github/workflows/relay.yml"]
+  push:
+    branches: [main]
+    paths: ["relay/**", "libs/netplay/**", ".github/workflows/relay.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: relay
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+    steps:
+      - if: env.HAS_TOKEN != 'true'
+        run: echo "Not put online, because the Cloudflare secrets aren't set." >> "$GITHUB_STEP_SUMMARY"
+        working-directory: .
+      - if: env.HAS_TOKEN == 'true'
+        uses: actions/checkout@v6
+      - if: env.HAS_TOKEN == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - if: env.HAS_TOKEN == 'true'
+        run: npm ci
+      - name: Staging
+        if: env.HAS_TOKEN == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/staging
+        run: ./deploy.sh staging
+      - name: The real one
+        if: env.HAS_TOKEN == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/production
+        run: ./deploy.sh

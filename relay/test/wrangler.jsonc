@@ -1,0 +1,11 @@
+// For the tests: no limit on rooms, because they all come from one address, and
+// usage counts are printed. The rest is the same as ../wrangler.jsonc.
+{
+  "name": "suit-yourself-relay-test",
+  "main": "../src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "../public", "run_worker_first": ["/v*"] },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "LIST", "class_name": "RoomList" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["RoomList"] }],
+  "vars": { "PRINT_STATS": "1", "ONE_NETWORK": "1", "NETWORK_KEY": "only for the tests" }
+}

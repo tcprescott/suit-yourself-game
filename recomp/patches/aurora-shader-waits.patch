@@ -1,0 +1,66 @@
+diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
+index e349eed..4673c6e 100644
+--- a/lib/gfx/pipeline_cache.cpp
++++ b/lib/gfx/pipeline_cache.cpp
+@@ -15,6 +15,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <chrono>
+ #include <condition_variable>
+ #include <deque>
+ #include <filesystem>
+@@ -101,6 +102,9 @@ static std::deque<PendingPipeline> g_pipelineQueue;
+ static std::deque<PendingPipeline> g_backgroundPipelineQueue;
+ static absl::flat_hash_set<PipelineRef> g_pendingPipelines;
+ static std::atomic_bool g_gpuCachePrunePending = false;
++// Time get_pipeline spent waiting since the last frame ended, for the log line in end_pipeline_frame.
++static std::atomic<uint64_t> g_waitedNanos = 0;
++static std::atomic<uint32_t> g_waitedPipelines = 0;
+ 
+ static sqlite3* g_pipelineCacheDb = nullptr;
+ static sqlite3_stmt* g_pipelineCacheLoadStmt = nullptr;
+@@ -1191,7 +1195,8 @@ void initialize_pipeline_cache() {
+     g_hasPipelineThread = false;
+   } else {
+     g_hasPipelineThread = true;
+-    const auto workerCount = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
++    // Compiling scales with the workers, and the first use of an effect waits for it.
++    const auto workerCount = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 12u);
+ 
+     for (unsigned int i = 0; i < workerCount; ++i) {
+       g_pipelineThreads.emplace_back(pipeline_worker);
+@@ -1254,6 +1259,11 @@ void begin_pipeline_frame() {
+ }
+ 
+ void end_pipeline_frame() {
++  const uint64_t waitedNanos = g_waitedNanos.exchange(0, std::memory_order_relaxed);
++  const uint32_t waitedPipelines = g_waitedPipelines.exchange(0, std::memory_order_relaxed);
++  if (waitedNanos >= 1'000'000) {
++    Log.info("waited {} ms for {} shaders", waitedNanos / 1'000'000, waitedPipelines);
++  }
+   if (!g_hasPipelineThread) {
+     pipeline_worker();
+   }
+@@ -1282,6 +1292,8 @@ static void move_pending_pipeline_to_front(PipelineRef hash) {
+ 
+ bool get_pipeline(PipelineRef ref, CompiledPipeline& pipeline) {
+   std::unique_lock guard{g_pipelineMutex};
++  const bool ready = g_pipelines.contains(ref);
++  const auto waitStart = std::chrono::steady_clock::now();
+   if (g_requiredPipelines.contains(ref)) {
+     g_pipelineReadyCv.wait(guard, [=] { return g_pipelines.contains(ref) || g_pipelineThreadEnd; });
+   } else if (t_requireReadyPipelines && g_hasPipelineThread && !g_pipelines.contains(ref) &&
+@@ -1292,6 +1304,12 @@ bool get_pipeline(PipelineRef ref, CompiledPipeline& pipeline) {
+       return g_pipelines.contains(ref) || !g_pendingPipelines.contains(ref) || g_pipelineThreadEnd;
+     });
+   }
++  if (!ready && g_pipelines.contains(ref)) {
++    const auto waited = std::chrono::steady_clock::now() - waitStart;
++    g_waitedNanos.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(waited).count(),
++                            std::memory_order_relaxed);
++    g_waitedPipelines.fetch_add(1, std::memory_order_relaxed);
++  }
+ 
+   const auto it = g_pipelines.find(ref);
+   if (it == g_pipelines.end() || !it->second.main) {

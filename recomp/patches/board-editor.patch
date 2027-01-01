@@ -1,0 +1,144 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index b531832..6d02eac 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -410,2 +410,13 @@ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/scripting" "${CMAKE_BINARY_DIR}/scri
+ 
++# The board editor. setup.sh puts libs/boardfile and libs/boardeditor here.
++if(NOT TARGET boardsettings)
++    set(BOARDFILE_TESTS OFF CACHE BOOL "" FORCE)
++    set(BOARDFILE_TOOL OFF CACHE BOOL "" FORCE)
++    # Always the copy that setup.sh fetched, so that no build depends on an installed one.
++    set(CMAKE_DISABLE_FIND_PACKAGE_yaml-cpp ON)
++    set(FETCHCONTENT_SOURCE_DIR_YAML-CPP "${CMAKE_CURRENT_LIST_DIR}/boardfile/yaml-cpp" CACHE PATH "" FORCE)
++    add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/boardfile" "${CMAKE_BINARY_DIR}/boardfile" EXCLUDE_FROM_ALL)
++endif()
++add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/boardeditor" "${CMAKE_BINARY_DIR}/boardeditor" EXCLUDE_FROM_ALL)
++
+ # Runtime sources. CONFIGURE_DEPENDS costs one glob re-check per build (measured
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+index ce58e59..b4744e9 100644
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -245,2 +245,3 @@ function(mkw_configure_product target)
+         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
++    target_link_libraries(${target} PRIVATE boardeditor)
+     if(MKW_PLATFORM_WINDOWS)
+diff --git a/runtime/cmake/RuntimeLibrary.cmake b/runtime/cmake/RuntimeLibrary.cmake
+index 7c78149..eb022a1 100644
+--- a/runtime/cmake/RuntimeLibrary.cmake
++++ b/runtime/cmake/RuntimeLibrary.cmake
+@@ -67,2 +67,3 @@ function(mkw_runtime_link_dependencies target scope)
+     target_link_libraries(${target} ${scope} mkw_platform scripting mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls)
++    target_link_libraries(${target} ${scope} boardeditor)
+     if(MKW_PLATFORM_WINDOWS)
+diff --git a/runtime/include/aurora_events.h b/runtime/include/aurora_events.h
+index a6261b0..45554f2 100644
+--- a/runtime/include/aurora_events.h
++++ b/runtime/include/aurora_events.h
+@@ -2,2 +2,3 @@
+ 
++#include "board_editor.h"
+ #include "friend_code_keyboard.h"
+@@ -116,2 +117,5 @@ inline void ProcessAuroraEvents(const AuroraEvent* events) {
+         case AURORA_EXIT:
++            if (BoardEditor::HoldExit()) {
++                break;
++            }
+             ExitForAuroraWindowClose();
+diff --git a/runtime/src/hle/audio/audio.cpp b/runtime/src/hle/audio/audio.cpp
+index fc8d08b..cd97447 100644
+--- a/runtime/src/hle/audio/audio.cpp
++++ b/runtime/src/hle/audio/audio.cpp
+@@ -5,2 +5,3 @@
+ #include "audio_backend.h"
++#include "board_editor.h"
+ #include "ax_dsp.h"
+@@ -542,2 +543,6 @@ void Audio_HLE_PollDeferred()
+     }
++    if (BoardEditor::GameHeld()) {
++        // The guest can't load more of its music while it is held, so its sound stops too.
++        return;
++    }
+ 
+diff --git a/runtime/src/hle/gx/gx_copy.cpp b/runtime/src/hle/gx/gx_copy.cpp
+index 2eb6a5b..d2fc98e 100644
+--- a/runtime/src/hle/gx/gx_copy.cpp
++++ b/runtime/src/hle/gx/gx_copy.cpp
+@@ -3,2 +3,3 @@
+ 
++#include "board_editor.h"
+ #include "settings_overlay.h"
+@@ -182,2 +183,11 @@ extern "C" void GX__CopyDisp_8016fc38(uint32_t da, uint32_t c) {
+     VI_HLE_PresentFrame(/*presentedXfb=*/true, /*paceToRetrace=*/true);
++    // The board editor pauses the game: this call returns when it is closed. Presenting keeps the
++    // guest's clocks and retraces going meanwhile, as in one very long frame.
++    while (BoardEditor::HoldGame()) {
++        EnsureAuroraFrameActive();
++        if (g_auroraFrameActive.load(std::memory_order_acquire)) {
++            settings_overlay::Draw();
++        }
++        VI_HLE_PresentFrame(/*presentedXfb=*/false, /*paceToRetrace=*/true);
++    }
+ }
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 0322d30..1d21ffa 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -8,2 +8,3 @@
+ #include "aurora_events.h"
++#include "board_editor.h"
+ #include "controller_button_names.h"
+@@ -1729,2 +1730,3 @@ void DrawRendererSection(double refreshRate, bool vsync) {
+ void DrawFpsOverlay(float menuHeight) {
++    if (BoardEditor::IsOpen()) return;
+     AuroraPresentTiming presentTiming{};
+@@ -1796,2 +1798,3 @@ void DrawFpsOverlay(float menuHeight) {
+ void DrawShaderCompilationStatus(float menuHeight) {
++    if (BoardEditor::IsOpen()) return;
+     const uint32_t queuedPipelines = aurora_get_queued_pipeline_count();
+@@ -1996,2 +1999,6 @@ float DrawTopBar() {
+     const ImGuiStyle& style = ImGui::GetStyle();
++    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa && ImGui::MenuItem("Board editor")) {
++        BoardEditor::Open();
++        SetTopBarVisible(false);
++    }
+     const float hideWidth = ImGui::CalcTextSize("Hide (F10)").x + style.FramePadding.x * 2.0f;
+@@ -2043,3 +2050,3 @@ void UpdateCursorAutoHide() {
+     const bool shouldHide =
+-        !g_topBarVisible && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;
++        !g_topBarVisible && !BoardEditor::IsOpen() && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;
+     if (shouldHide == g_cursorHidden) {
+@@ -2072,3 +2079,4 @@ void ApplyInputBlockState() {
+     const bool blocked = controller_mapping_wizard::IsActive() || g_rebind.active ||
+-                         g_exitPromptOpen || g_restartPromptOpen || g_topBarVisible || StartupScreenVisible();
++                         g_exitPromptOpen || g_restartPromptOpen || g_topBarVisible || StartupScreenVisible() ||
++                         BoardEditor::IsOpen();
+     PADBlockInput(blocked);
+@@ -2115,2 +2123,3 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+     }
++    BoardEditor::BetweenFrames();
+     for (const AuroraEvent* ev = events; ev->type != AURORA_NONE; ++ev) {
+@@ -2125,2 +2134,8 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+         }
++        if (IsMouseActivity(ev->sdl)) {
++            g_lastMouseActivity = Clock::now();
++        }
++        if (BoardEditor::IsOpen()) {
++            continue; // the editor has keys of its own, and gets them from ImGui
++        }
+         controller_mapping_wizard::HandleSdlEvent(ev->sdl);
+@@ -2154,5 +2169,2 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+         }
+-        if (IsMouseActivity(ev->sdl)) {
+-            g_lastMouseActivity = Clock::now();
+-        }
+     }
+@@ -2188,5 +2200,6 @@ void Draw() noexcept {
+     UpdateBootShaderState();
++    BoardEditor::Draw();
+     float menuHeight = 0.0f;
+     if (g_topBarVisible || g_exitPromptOpen || g_restartPromptOpen || controller_mapping_wizard::IsActive() ||
+-        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
++        (!BoardEditor::IsOpen() && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))) {
+         ImGuiIO& io = ImGui::GetIO();

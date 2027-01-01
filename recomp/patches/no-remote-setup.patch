@@ -1,0 +1,12 @@
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -1029,9 +1029,7 @@
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) {
+         // The game reads Wii Remotes only, so the GameCube controller settings below would do nothing.
+         FsInput::DrawSettings();
+-        ImGui::Spacing();
+-        DrawWiiRemoteSetup();
+         return;
+     }
+     ImGui::Dummy(ImVec2(Scaled(460.0f), 0.0f));
+     for (uint32_t port = 0; port < PAD_MAX_CONTROLLERS; ++port) {

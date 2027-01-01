@@ -1,0 +1,48 @@
+name: Release draft
+# Puts installers that were already built and tried into a draft release. Nobody else sees a draft: open it under
+# Releases and choose Publish to make it public. The files are those of the given runs of Installers, not built again.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, such as 0.2.0
+        required: true
+      runs:
+        description: Numbers of the Installers runs with the files, separated by spaces
+        required: true
+permissions:
+  contents: write
+  actions: read
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+      RUNS: ${{ inputs.runs }}
+    steps:
+      - name: Fetch the files, all built from one commit
+        run: |
+          set -euo pipefail
+          mkdir files
+          for run in $RUNS; do
+            gh api "repos/$GH_REPO/actions/runs/$run" -q .head_sha >> commits
+            gh run download "$run" -D "new/$run"
+          done
+          twice=$(find new -type f -printf '%f\n' | sort | uniq -d)
+          if [ -n "$twice" ]; then echo "In more than one run, so it isn't clear which was tried: $twice"; exit 1; fi
+          find new -type f -exec mv {} files/ \;
+          if [ "$(sort -u commits | wc -l)" != 1 ]; then echo "These runs are from different commits, so online play between the systems wouldn't work."; exit 1; fi
+          ls -l files
+          for file in "SuitYourself-$VERSION-Setup.exe" "SuitYourself-$VERSION.dmg" "SuitYourself-$VERSION-x86_64.AppImage" \
+              "SuitYourself-Server-$VERSION-windows-x64.zip" "SuitYourself-Server-$VERSION-linux-x64.tar.gz" "SuitYourself-Server-$VERSION-macos-arm64.zip"; do
+            test -f "files/$file" || { echo "Missing: $file"; exit 1; }
+          done
+          (cd files && sha256sum * > ../sha256.txt)
+      - name: Make the draft
+        run: |
+          set -euo pipefail
+          { echo "To check a download, compare its SHA-256:"; echo '```'; cat sha256.txt; echo '```'; } > notes.md
+          gh release create "v$VERSION" files/* --draft --target "$(head -1 commits)" --title "Suit Yourself $VERSION" --notes-file notes.md

@@ -1,0 +1,5 @@
+# git apply and bash need LF, also on Windows
+recomp/** text eol=lf
+recomp/runtime/resources/*.icns binary
+recomp/runtime/resources/*.ico binary
+recomp/runtime/resources/*.png binary

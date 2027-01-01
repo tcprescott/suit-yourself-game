@@ -1,0 +1,44 @@
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+index d086085..22ec916 100644
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -357,6 +357,17 @@ function(mkw_configure_product target)
+         add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+             "${MKW_CA_CERTIFICATE_BUNDLE}" "$<TARGET_FILE_DIR:${target}>/cacert.pem" VERBATIM)
+     endif()
++    if(MKW_PLATFORM_MACOS AND target STREQUAL "WiiCompiled")
++        # The Dock takes its name from an app. This one stands beside the program and has a copy of it.
++        set(FS_APP "$<TARGET_FILE_DIR:${target}>/Suit Yourself.app/Contents")
++        add_custom_command(TARGET ${target} POST_BUILD
++            COMMAND ${CMAKE_COMMAND} -E make_directory "${FS_APP}/MacOS" "${FS_APP}/Resources"
++            COMMAND cp -cf "$<TARGET_FILE:${target}>" "${FS_APP}/MacOS/${target}"
++            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FS_INFO_PLIST}" "${FS_APP}/Info.plist"
++            COMMAND ${CMAKE_COMMAND} -E copy_if_different
++                "${MKW_RUNTIME_SOURCE_DIR}/resources/${target}.icns" "${MKW_INITIAL_PIPELINE_CACHE}" "${FS_APP}/Resources"
++            VERBATIM)
++    endif()
+ endfunction()
+ 
+ if(MKW_PLATFORM_WINDOWS)
+diff --git a/runtime/src/platform/host_platform.cpp b/runtime/src/platform/host_platform.cpp
+index 25f798b..8899f53 100644
+--- a/runtime/src/platform/host_platform.cpp
++++ b/runtime/src/platform/host_platform.cpp
+@@ -69,7 +69,16 @@ std::optional<std::filesystem::path> ExecutableDirectory() noexcept {
+     if (!path) {
+         return std::nullopt;
+     }
+-    return path->parent_path();
++    auto directory = path->parent_path();
++#if defined(__APPLE__)
++    // Started as "Suit Yourself.app": the program's folder is the one that holds the app.
++    const auto app = directory.parent_path().parent_path();
++    if (directory.filename() == "MacOS" && directory.parent_path().filename() == "Contents" &&
++        app.extension() == ".app") {
++        return app.parent_path();
++    }
++#endif
++    return directory;
+ }
+ 
+ std::filesystem::path ApplicationDataDirectory(std::string_view applicationName) {

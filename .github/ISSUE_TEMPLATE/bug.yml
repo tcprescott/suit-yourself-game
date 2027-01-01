@@ -1,0 +1,54 @@
+name: Something doesn't work
+description: Setup fails, the game stops, or something looks, sounds or plays wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Is it a security problem?** Don't report it here, where everyone can read it. Write to suit-yourself@synack.live instead.
+
+        **Don't attach anything from the game:** no disc file, no files from the `disc` or `game` folder, and no finished build.
+        We have to remove such files. We also can't help with finding a copy of the game.
+
+        Everyone can read this report and what you attach. Logs have the names of folders on your computer in them, often with
+        your user name, so look through them first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: We leave the original game's own bugs as they are, so tell us what is different here. What were you doing just before? Does it happen again when you do the same?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Suit Yourself
+      description: It is in the title screen's corner, in Help > About (F10), and in the name of the file you installed.
+      placeholder: 0.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Your computer
+      options: [Windows, Mac, Linux]
+    validations:
+      required: true
+  - type: input
+    id: details
+    attributes:
+      label: Version of the system, and graphics card
+      placeholder: Windows 11, GeForce RTX 3060
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: >-
+        If setup failed: setup.log. Where it is: https://github.com/tcprescott/suit-yourself-game/blob/main/recomp/docs/installer.md#where-things-are
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Before you send it
+      options:
+        - label: Nothing that I attached comes from the game's disc.
+          required: true

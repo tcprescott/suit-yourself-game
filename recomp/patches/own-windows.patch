@@ -1,0 +1,223 @@
+--- a/runtime/include/aurora_events.h
++++ b/runtime/include/aurora_events.h
+@@ -1,6 +1,6 @@
+ #pragma once
+ 
+-#include "board_editor.h"
++#include "fs_game_hold.h"
+ #include "friend_code_keyboard.h"
+ #include "settings_overlay.h"
+ #include "steam_input_layout.h"
+@@ -115,7 +115,7 @@
+             surfaceChanged = true;
+             break;
+         case AURORA_EXIT:
+-            if (BoardEditor::HoldExit()) {
++            if (GameHold::HoldExit()) {
+                 break;
+             }
+             ExitForAuroraWindowClose();
+--- a/runtime/src/hle/audio/audio.cpp
++++ b/runtime/src/hle/audio/audio.cpp
+@@ -3,7 +3,7 @@
+ #include "hle_stubs.h"
+ #include "ppc_runtime.h"
+ #include "audio_backend.h"
+-#include "board_editor.h"
++#include "fs_game_hold.h"
+ #include "ax_dsp.h"
+ #include "music_attenuation.h"
+ #include "runtime_log.h"
+@@ -541,7 +541,7 @@
+         // Leave the elapsed interval unconsumed so the next poll still sees it.
+         return;
+     }
+-    if (BoardEditor::GameHeld()) {
++    if (GameHold::Held()) {
+         // The guest can't load more of its music while it is held, so its sound stops too.
+         return;
+     }
+--- a/runtime/src/hle/gx/gx_copy.cpp
++++ b/runtime/src/hle/gx/gx_copy.cpp
+@@ -1,7 +1,7 @@
+ // gx_copy.cpp - Framebuffer Copy Operations
+ #include "gx_internal.h"
+ 
+-#include "board_editor.h"
++#include "fs_game_hold.h"
+ #include "settings_overlay.h"
+ 
+ #include <dolphin/gx/GXAurora.h>
+@@ -181,9 +181,9 @@
+     // Seal, pace to the VI retrace boundary (Aurora renders the sealed frame
+     // during the wait), and pre-warm the next frame.
+     VI_HLE_PresentFrame(/*presentedXfb=*/true, /*paceToRetrace=*/true);
+-    // The board editor pauses the game: this call returns when it is closed. Presenting keeps the
++    // The Mii maker and "Pause" stop the game: this call returns when it goes on. Presenting keeps the
+     // guest's clocks and retraces going meanwhile, as in one very long frame.
+-    while (BoardEditor::HoldGame()) {
++    while (GameHold::Hold()) {
+         EnsureAuroraFrameActive();
+         if (g_auroraFrameActive.load(std::memory_order_acquire)) {
+             settings_overlay::Draw();
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -10,7 +10,9 @@
+ #include "gx_worker.h"
+ #include "audio_backend.h"
+ #include "aurora_events.h"
+-#include "board_editor.h"
++#include "fs_game_hold.h"
++#include "fs_mii_maker.h"
++#include "tool_window.h"
+ #include "controller_button_names.h"
+ #include "controller_mapping_wizard.h"
+ #include "input_bindings.h"
+@@ -1741,7 +1743,7 @@
+ } // namespace debug_overlay
+ 
+ void DrawFpsOverlay(float menuHeight) {
+-    if (BoardEditor::IsOpen()) return;
++    if (GameHold::Covered()) return;
+     AuroraPresentTiming presentTiming{};
+     aurora_get_present_timing(&presentTiming);
+     const uint32_t targetFps = aurora_get_interpolated_picture_rate();
+@@ -1809,7 +1811,7 @@
+ }
+ 
+ void DrawShaderCompilationStatus(float menuHeight) {
+-    if (BoardEditor::IsOpen()) return;
++    if (GameHold::Covered()) return;
+     const uint32_t queuedPipelines = aurora_get_queued_pipeline_count();
+     if (queuedPipelines == 0) {
+         return;
+@@ -1904,7 +1906,10 @@
+     CenterPrompt();
+     if (!ImGui::BeginPopupModal(kTitle, &g_exitPromptOpen, ImGuiWindowFlags_AlwaysAutoResize)) return;
+     ImGui::TextUnformatted("Quit the game?");
+-    if (ImGui::Button("Exit", ImVec2(Scaled(120.0f), 0.0f))) ExitForAuroraWindowClose();
++    if (ImGui::Button("Exit", ImVec2(Scaled(120.0f), 0.0f))) {
++        if (!GameHold::HoldExit()) ExitForAuroraWindowClose();
++        g_exitPromptOpen = false; // the board editor asks about unsaved changes first
++    }
+     ImGui::SameLine();
+     if (ImGui::Button("Cancel", ImVec2(Scaled(120.0f), 0.0f))) g_exitPromptOpen = false;
+     if (!g_exitPromptOpen) ImGui::CloseCurrentPopup();
+@@ -1918,7 +1923,10 @@
+     if (!ImGui::BeginPopupModal(kTitle, &g_restartPromptOpen, ImGuiWindowFlags_AlwaysAutoResize)) return;
+     ImGui::TextUnformatted(g_wiiRemotesEnabled ? "Wii Remotes will be used after you restart the game."
+                                                : "Wii Remotes will stop being used after you restart the game.");
+-    if (ImGui::Button("Exit now", ImVec2(Scaled(140.0f), 0.0f))) ExitForAuroraWindowClose();
++    if (ImGui::Button("Exit now", ImVec2(Scaled(140.0f), 0.0f))) {
++        if (!GameHold::HoldExit()) ExitForAuroraWindowClose();
++        g_restartPromptOpen = false;
++    }
+     ImGui::SameLine();
+     if (ImGui::Button("Restart later", ImVec2(Scaled(140.0f), 0.0f))) g_restartPromptOpen = false;
+     if (!g_restartPromptOpen) ImGui::CloseCurrentPopup();
+@@ -1978,7 +1986,8 @@
+ // the SDL cursor calls are safe here.
+ void UpdateCursorAutoHide() {
+     const bool shouldHide =
+-        !FsMenu::Active() && !g_exitPromptOpen && !BoardEditor::IsOpen() && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;
++        !FsMenu::Active() && !g_exitPromptOpen && !GameHold::Covered() && !GameHold::Paused() &&
++        !ToolWindow::HasMouse() && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;
+     if (shouldHide == g_cursorHidden) {
+         return;
+     }
+@@ -2005,10 +2014,17 @@
+     RuntimeConfigFile::SetDisplayMode(std::string(kDisplayModeConfigNames[static_cast<size_t>(active)]));
+ }
+ 
++void CancelRebindWithKey(const SDL_Event& event) {
++    if (g_rebind.active && (IsToggleKey(event, SDL_SCANCODE_BACKSPACE) || IsToggleKey(event, SDL_SCANCODE_DELETE))) {
++        CompleteRebind(g_rebind.kind == RebindKind::Controller ? PAD_NATIVE_BUTTON_DISABLED
++                                                              : static_cast<uint32_t>(PAD_KEY_INVALID));
++    }
++}
++
+ void ApplyInputBlockState() {
+     const bool blocked = controller_mapping_wizard::IsActive() || g_rebind.active ||
+                          g_exitPromptOpen || g_restartPromptOpen || FsMenu::Active() || StartupScreenVisible() ||
+-                         BoardEditor::IsOpen();
++                         GameHold::Covered() || GameHold::Paused();
+     PADBlockInput(blocked);
+     InputBindings::SetInputBlocked(blocked);
+ }
+@@ -2048,16 +2064,23 @@
+ #if defined(__APPLE__)
+     FsMenu::InstallNativeBar();
+ #endif
++    FsMenu::UseOwnWindows();
+ }
+ 
+ void HandleEvents(const AuroraEvent* events) noexcept {
+     if (!events) {
+         return;
+     }
+-    BoardEditor::BetweenFrames();
++    FsMiiMaker::BetweenFrames();
+     FsDownloads::BetweenFrames();
+     for (const AuroraEvent* ev = events; ev->type != AURORA_NONE; ++ev) {
+         if (ev->type == AURORA_SDL_EVENT) FsMiis::HandleEvent(ev->sdl);
++        if (ev->type == AURORA_SDL_EVENT && ToolWindow::HandleEvent(ev->sdl)) {
++            // The settings may be choosing a controller's button.
++            controller_mapping_wizard::HandleSdlEvent(ev->sdl);
++            CancelRebindWithKey(ev->sdl);
++            continue;
++        }
+         if (ev->type == AURORA_CONTROLLER_ADDED || ev->type == AURORA_CONTROLLER_REMOVED) {
+             g_configuredControllerIndices.fill(std::numeric_limits<int32_t>::min());
+         }
+@@ -2070,15 +2093,11 @@
+         if (IsMouseActivity(ev->sdl)) {
+             g_lastMouseActivity = Clock::now();
+         }
+-        if (BoardEditor::IsOpen()) {
+-            continue; // the editor has keys of its own, and gets them from ImGui
++        if (GameHold::Covered()) {
++            continue; // the Mii maker has keys of its own, and gets them from ImGui
+         }
+         controller_mapping_wizard::HandleSdlEvent(ev->sdl);
+-        if (g_rebind.active && (IsToggleKey(ev->sdl, SDL_SCANCODE_BACKSPACE) ||
+-                                IsToggleKey(ev->sdl, SDL_SCANCODE_DELETE))) {
+-            CompleteRebind(g_rebind.kind == RebindKind::Controller ? PAD_NATIVE_BUTTON_DISABLED
+-                                                                  : static_cast<uint32_t>(PAD_KEY_INVALID));
+-        }
++        CancelRebindWithKey(ev->sdl);
+         if (!g_rebind.active && !g_exitPromptOpen && IsToggleKey(ev->sdl, SDL_SCANCODE_F10)) {
+             FsMenu::ToggleBar();
+             ApplyInputBlockState();
+@@ -2104,9 +2123,10 @@
+             ApplyInputBlockState();
+         }
+     }
+-    if (!BoardEditor::IsOpen() && (FsMenu::Active() || g_exitPromptOpen) && ImGui::GetCurrentContext() != nullptr) {
++    if (!GameHold::Covered() && (FsMenu::Active() || g_exitPromptOpen) && ImGui::GetCurrentContext() != nullptr) {
+         FsMenu::BetweenFrames(MenuScale(), ImGui::GetIO().DisplayFramebufferScale.x);
+     }
++    ToolWindow::UpdateAll();
+ }
+ 
+ void ReleaseControllers() noexcept {
+@@ -2138,10 +2158,10 @@
+     UpdateCursorAutoHide();
+     UpdateBootShaderState();
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsTitleLabel::Draw();
+-    BoardEditor::Draw();
++    FsMiiMaker::Draw();
+     float menuHeight = 0.0f;
+     if (FsMenu::Active() || g_exitPromptOpen || g_restartPromptOpen || controller_mapping_wizard::IsActive() ||
+-        (!BoardEditor::IsOpen() && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))) {
++        (!GameHold::Covered() && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))) {
+         ImGuiIO& io = ImGui::GetIO();
+         const float scale = MenuScale();
+         const float originalScale = io.FontGlobalScale;
+@@ -2161,6 +2181,7 @@
+     }
+     DrawFpsOverlay(menuHeight);
+     FsMiis::DrawNotice();
++    GameHold::DrawNotice(menuHeight);
+     ApplyInputBlockState();
+     DrawStartupScreen();
+ }

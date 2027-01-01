@@ -1,0 +1,43 @@
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -1,5 +1,6 @@
+ #include "guest_abi/guest_region.h"
+ #include "settings_overlay.h"
++#include "fs_input.h"
+ #include "settings_scale.h"
+ #include "gx_worker.h"
+ #include "audio_backend.h"
+@@ -1025,6 +1026,13 @@
+ }
+ 
+ void DrawControllerSettings() {
++    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) {
++        // The game reads Wii Remotes only, so the GameCube controller settings below would do nothing.
++        FsInput::DrawSettings();
++        ImGui::Spacing();
++        DrawWiiRemoteSetup();
++        return;
++    }
+     ImGui::Dummy(ImVec2(Scaled(460.0f), 0.0f));
+     for (uint32_t port = 0; port < PAD_MAX_CONTROLLERS; ++port) {
+         DrawPlayerRow(port);
+@@ -2106,6 +2114,9 @@
+         if (ev->type != AURORA_SDL_EVENT) {
+             continue;
+         }
++        if (FsInput::HandleEvent(ev->sdl, InputBindings::InputBlocked())) {
++            continue;
++        }
+         controller_mapping_wizard::HandleSdlEvent(ev->sdl);
+         if (g_rebind.active && (IsToggleKey(ev->sdl, SDL_SCANCODE_BACKSPACE) ||
+                                 IsToggleKey(ev->sdl, SDL_SCANCODE_DELETE))) {
+@@ -2129,7 +2140,8 @@
+                 g_exitPromptOpen = false;
+             } else if (g_topBarVisible) {
+                 SetTopBarVisible(false);
+-            } else if (!ValveControllerConnected()) {
++            } else if (::GuestRegion::Current() != ::GuestRegion::Id::FortuneStreetUsa && !ValveControllerConnected()) {
++                // Fortune Street uses Escape to go back; it quits from the F10 bar.
+                 g_exitPromptOpen = true;
+             }
+             ApplyInputBlockState();

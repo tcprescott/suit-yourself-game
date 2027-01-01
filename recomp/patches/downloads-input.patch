@@ -1,0 +1,11 @@
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -2024,7 +2024,7 @@
+ void ApplyInputBlockState() {
+     const bool blocked = controller_mapping_wizard::IsActive() || g_rebind.active ||
+                          g_exitPromptOpen || g_restartPromptOpen || FsMenu::Active() || StartupScreenVisible() ||
+-                         GameHold::Covered() || GameHold::Paused();
++                         GameHold::Covered() || GameHold::Paused() || FsDownloads::TakesInput();
+     PADBlockInput(blocked);
+     InputBindings::SetInputBlocked(blocked);
+ }

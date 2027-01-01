@@ -1,0 +1,41 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index 74e1f7f..046fb42 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -316,7 +316,7 @@ else()
+     # The runtime implements the Wii SDK itself; Aurora stays on its GameCube SDK.
+     set(AURORA_TARGET_RVL OFF CACHE BOOL "" FORCE)
+     # Every dependency comes from the pinned sources, never the build host.
+-    set(AURORA_USE_SYSTEM_DEPENDENCIES OFF CACHE BOOL "" FORCE)
++    set(AURORA_USE_SYSTEM_DEPENDENCIES ON CACHE BOOL "" FORCE)
+ 
+     # MinGW/WSL can choke on SDL precompiled headers; disable PCH for aurora/SDL.
+     set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+index 25b9fe7..d603d14 100644
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -56,7 +56,7 @@ endif()
+ 
+ function(mkw_apply_translated_compile_options target)
+     target_compile_options(${target} PRIVATE
+-        -O2 ${MKW_TRANSLATED_PPC_FP_OPTIONS} ${MKW_TRANSLATED_VECTOR_OPTIONS} -mllvm -hot-cold-split=true -w -pipe)
++        -O1 ${MKW_TRANSLATED_PPC_FP_OPTIONS} ${MKW_TRANSLATED_VECTOR_OPTIONS} -mllvm -hot-cold-split=true -w -pipe)
+     # state-free bodies are System V on Windows, and Windows writes exception frames below RSP
+     if(MKW_PLATFORM_WINDOWS)
+         target_compile_options(${target} PRIVATE -mno-red-zone)
+diff --git a/translator/src/Translator.Cli/Translator.Cli.csproj b/translator/src/Translator.Cli/Translator.Cli.csproj
+index cbe100b..5aa8013 100644
+--- a/translator/src/Translator.Cli/Translator.Cli.csproj
++++ b/translator/src/Translator.Cli/Translator.Cli.csproj
+@@ -20,6 +20,10 @@
+   </ItemGroup>
+ 
+   <ItemGroup>
++    <PackageReference Include="Microsoft.Net.Compilers.Toolset" Version="4.12.0">
++      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
++      <PrivateAssets>all</PrivateAssets>
++    </PackageReference>
+     <PackageReference Include="YamlDotNet" Version="18.1.2" />
+   </ItemGroup>
+ 

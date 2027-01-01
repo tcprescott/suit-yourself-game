@@ -1,0 +1,32 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 9edd7c8..8fa1639 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -204,12 +205,16 @@ constexpr std::array<uint32_t, 13> kFrameRates{0, AURORA_INTERPOLATION_DISPLAY_R
+ 
+ constexpr ImVec4 kWarnColor{1.0f, 0.75f, 0.25f, 1.0f};
+ 
+-void SetResolutionScale(float scale) {
++void ApplyResolutionScale(float scale) {
+     GX_SYNC_INLINE();
+     g_resolutionScale = scale;
+     VISetFrameBufferScale(scale);
+     RuntimeConfigFile::SetResolutionMultiplier(scale);
+ }
++void SetResolutionScale(float scale) {
++    ApplyResolutionScale(scale);
++    FsPackResolution::PlayerChose();
++}
+ 
+ using ControllerNames::FindNativeButton;
+ 
+@@ -2226,6 +2231,9 @@ FsMenu::Item FullScreenItem() {
+ #endif
+ }
+ 
++float ResolutionScale() { return g_resolutionScale; }
++void SetResolutionForPack(float scale) { ApplyResolutionScale(scale); }
++
+ FsMenu::Item ResolutionMenu() {
+     std::vector<FsMenu::Item> items;
+     for (const ResolutionItem& item : kResolutions) {

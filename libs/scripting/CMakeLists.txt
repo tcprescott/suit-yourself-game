@@ -1,0 +1,51 @@
+cmake_minimum_required(VERSION 3.16)
+project(scripting VERSION 0.1.0 LANGUAGES C CXX)
+
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+  set(SCRIPTING_TOP_LEVEL ON)
+else()
+  set(SCRIPTING_TOP_LEVEL OFF)
+endif()
+option(SCRIPTING_TESTS "Build the tests" ${SCRIPTING_TOP_LEVEL})
+
+include(FetchContent)
+set(LUAU_BUILD_CLI OFF CACHE BOOL "" FORCE)
+set(LUAU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+# Pinned, because changing Luau can change what scripts do in an online match.
+FetchContent_Declare(luau
+  GIT_REPOSITORY https://github.com/luau-lang/luau.git
+  GIT_TAG 658989e5a686c2983fc47bbf28c20a4733aef232)
+FetchContent_MakeAvailable(luau)
+
+# The mods that come with the game, as text in the program.
+set(builtin "")
+file(GLOB files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/builtin/*.luau)
+foreach(file ${files})
+  get_filename_component(name ${file} NAME_WE)
+  file(READ ${file} text)
+  string(APPEND builtin "{\"${name}\", R\"luau(${text})luau\"},\n")
+endforeach()
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/builtin.inc.new "${builtin}")
+configure_file(${CMAKE_CURRENT_BINARY_DIR}/builtin.inc.new ${CMAKE_CURRENT_BINARY_DIR}/builtin.inc COPYONLY)
+
+add_library(scripting STATIC src/builtin.cpp src/host.cpp src/lint.cpp)
+target_include_directories(scripting PUBLIC include PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_features(scripting PUBLIC cxx_std_17)
+target_link_libraries(scripting PRIVATE Luau.VM Luau.Compiler Luau.Ast)
+if(MSVC)
+  target_compile_options(scripting PRIVATE /W4)
+else()
+  target_compile_options(scripting PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(SCRIPTING_TESTS)
+  enable_testing()
+  add_executable(scripting_tests tests/tests.cpp)
+  target_link_libraries(scripting_tests PRIVATE scripting)
+  target_compile_definitions(scripting_tests PRIVATE SCRIPTING_DIR="${PROJECT_SOURCE_DIR}")
+  add_test(NAME scripting_tests COMMAND scripting_tests)
+  add_executable(scripting_match_tests tests/match.cpp)
+  target_compile_features(scripting_match_tests PRIVATE cxx_std_20)
+  target_link_libraries(scripting_match_tests PRIVATE scripting)
+  add_test(NAME scripting_match_tests COMMAND scripting_match_tests)
+endif()

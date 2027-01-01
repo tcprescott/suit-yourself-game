@@ -1,0 +1,369 @@
+diff --git a/lib/fs_test_input.hpp b/lib/fs_test_input.hpp
+new file mode 100644
+index 0000000..6ab81e4
+--- /dev/null
++++ b/lib/fs_test_input.hpp
+@@ -0,0 +1,272 @@
++// Fortune Street test mode: FS_TEST_INPUT=file gives the game a mouse and keys of its own, so tests can point and
++// click while the window has no focus or is covered. The real mouse is then neither read nor moved.
++// recomp/tools/input.py adds commands to the end of the file, one per line:
++//   move X Y      X and Y from 0 to 1 across the window, from the top left
++//   leave         the mouse is no longer over the window
++//   down N, up N  a mouse button: 1 left, 2 middle, 3 right, 4 back, 5 forward
++//   wheel N       up, or down if negative
++//   keydown NAME, keyup NAME    a key by SDL's name for it, such as F10 or Left Shift
++//   pad N KIND    connect game controller N (0 to 3), a pretend xbox, playstation or nintendo one; unplug N removes it
++//   paddown N NAME, padup N NAME    its buttons by SDL's names: a is the lower one, then b, x, y, back, start,
++//                 leftshoulder, dpup and so on
++//   padaxis N NAME VALUE    leftx, lefty, lefttrigger and so on, from -1 to 1
++//   wait N        carry on N frames later
++// Commands without a wait between them happen in the same frame. FILE.done holds how many bytes were carried out.
++#pragma once
++
++#include <SDL3/SDL_events.h>
++#include <SDL3/SDL_gamepad.h>
++#include <SDL3/SDL_joystick.h>
++#include <SDL3/SDL_keyboard.h>
++#include <SDL3/SDL_timer.h>
++#include <SDL3/SDL_video.h>
++
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <cstdlib>
++#include <deque>
++#include <filesystem>
++#include <fstream>
++#include <sstream>
++#include <string>
++#include <system_error>
++#include <utility>
++
++namespace aurora::fs_test_input {
++
++inline constexpr SDL_MouseID kMouse = 0xF5;    // marks our events
++
++struct State {
++  float x = 0;    // 0 to 1 across the window
++  float y = 0;
++  bool inside = false;
++  SDL_MouseButtonFlags buttons = 0;
++  std::array<SDL_Joystick*, 4> pads{};
++  bool started = false;
++  int wait = 0;
++  std::uintmax_t read = 0;    // bytes of the file
++  std::deque<std::pair<std::string, std::uintmax_t>> lines;    // still to do, and where in the file each one ends
++};
++inline State g_state;
++
++inline const char* path() {
++  static const char* const value = std::getenv("FS_TEST_INPUT");
++  return value;
++}
++inline bool enabled() { return path() != nullptr; }
++
++// Whether this event is from the real mouse, which tests must not see.
++inline bool ignored(const SDL_Event& event) {
++  if (!enabled()) {
++    return false;
++  }
++  switch (event.type) {
++  case SDL_EVENT_MOUSE_MOTION:
++    return event.motion.which != kMouse;
++  case SDL_EVENT_MOUSE_BUTTON_DOWN:
++  case SDL_EVENT_MOUSE_BUTTON_UP:
++    return event.button.which != kMouse;
++  case SDL_EVENT_MOUSE_WHEEL:
++    return event.wheel.which != kMouse;
++  case SDL_EVENT_WINDOW_MOUSE_ENTER:
++  case SDL_EVENT_WINDOW_MOUSE_LEAVE:
++    return true;
++  default:
++    return false;
++  }
++}
++
++// The event for a command. Returns false if the command has none.
++inline bool make_event(const std::string& line, SDL_Window* window, SDL_Event& event) {
++  int width = 0;
++  int height = 0;
++  SDL_GetWindowSize(window, &width, &height);
++  const auto w = static_cast<float>(width);
++  const auto h = static_cast<float>(height);
++  std::istringstream in(line);
++  std::string command;
++  in >> command;
++  event = {};
++  event.common.timestamp = SDL_GetTicksNS();
++  const SDL_WindowID id = SDL_GetWindowID(window);
++  if (command == "move") {
++    float x = 0;
++    float y = 0;
++    if (!(in >> x >> y)) {
++      return false;
++    }
++    event.type = SDL_EVENT_MOUSE_MOTION;
++    event.motion.windowID = id;
++    event.motion.which = kMouse;
++    event.motion.state = g_state.buttons;
++    event.motion.x = x * w;
++    event.motion.y = y * h;
++    event.motion.xrel = (x - g_state.x) * w;
++    event.motion.yrel = (y - g_state.y) * h;
++    g_state.x = x;
++    g_state.y = y;
++    g_state.inside = x >= 0 && y >= 0 && x < 1 && y < 1;
++    return true;
++  }
++  if (command == "leave") {
++    g_state.inside = false;
++    return false;
++  }
++  if (command == "down" || command == "up") {
++    int button = 0;
++    if (!(in >> button) || button < 1 || button > 5) {
++      return false;
++    }
++    const bool down = command == "down";
++    g_state.buttons = down ? g_state.buttons | SDL_BUTTON_MASK(button) : g_state.buttons & ~SDL_BUTTON_MASK(button);
++    event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
++    event.button.windowID = id;
++    event.button.which = kMouse;
++    event.button.button = static_cast<Uint8>(button);
++    event.button.down = down;
++    event.button.clicks = 1;
++    event.button.x = g_state.x * w;
++    event.button.y = g_state.y * h;
++    return true;
++  }
++  if (command == "wheel") {
++    float steps = 0;
++    if (!(in >> steps)) {
++      return false;
++    }
++    event.type = SDL_EVENT_MOUSE_WHEEL;
++    event.wheel.windowID = id;
++    event.wheel.which = kMouse;
++    event.wheel.y = steps;
++    event.wheel.integer_y = static_cast<Sint32>(steps);
++    event.wheel.mouse_x = g_state.x * w;
++    event.wheel.mouse_y = g_state.y * h;
++    return true;
++  }
++  if (command == "keydown" || command == "keyup") {
++    std::string name;
++    std::getline(in >> std::ws, name);
++    const SDL_Scancode code = SDL_GetScancodeFromName(name.c_str());
++    if (code == SDL_SCANCODE_UNKNOWN) {
++      return false;
++    }
++    event.type = command == "keydown" ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
++    event.key.windowID = id;
++    event.key.scancode = code;
++    event.key.key = SDL_GetKeyFromScancode(code, SDL_KMOD_NONE, false);
++    event.key.down = command == "keydown";
++    return true;
++  }
++  return false;
++}
++
++// Controllers go through SDL's virtual joysticks, so the game sees them as it does real ones. True for these commands.
++inline bool pad_command(const std::string& line) {
++  std::istringstream in(line);
++  std::string command;
++  std::string name;
++  std::size_t index = 0;
++  in >> command;
++  if (command != "pad" && command != "unplug" && command != "paddown" && command != "padup" && command != "padaxis") {
++    return false;
++  }
++  if (!(in >> index) || index >= g_state.pads.size()) {
++    return true;
++  }
++  in >> name;
++  SDL_Joystick*& pad = g_state.pads[index];
++  if (command == "pad" && pad == nullptr) {
++    SDL_VirtualJoystickDesc desc;
++    SDL_INIT_INTERFACE(&desc);
++    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
++    desc.vendor_id = name == "playstation" ? 0x054c : name == "nintendo" ? 0x057e : 0x045e;
++    desc.product_id = name == "playstation" ? 0x0ce6 : name == "nintendo" ? 0x2009 : 0x028e;
++    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
++    desc.nbuttons = SDL_GAMEPAD_BUTTON_DPAD_RIGHT + 1;
++    desc.name = "Test controller";
++    pad = SDL_OpenJoystick(SDL_AttachVirtualJoystick(&desc));
++    // Triggers rest at the lowest value.
++    SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
++    SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
++  } else if (pad == nullptr) {
++    return true;
++  } else if (command == "unplug") {
++    const SDL_JoystickID id = SDL_GetJoystickID(pad);
++    SDL_CloseJoystick(pad);
++    SDL_DetachVirtualJoystick(id);
++    pad = nullptr;
++  } else if (command == "padaxis") {
++    float value = 0;
++    in >> value;
++    SDL_SetJoystickVirtualAxis(pad, SDL_GetGamepadAxisFromString(name.c_str()), static_cast<Sint16>(value * 32767.0f));
++  } else {
++    SDL_SetJoystickVirtualButton(pad, SDL_GetGamepadButtonFromString(name.c_str()), command == "paddown");
++  }
++  return true;
++}
++
++// Reads what was added to the file. Commands from before the game started are left out.
++inline void read_lines() {
++  std::error_code error;
++  const std::uintmax_t size = std::filesystem::file_size(path(), error);
++  const bool first = !std::exchange(g_state.started, true);
++  if (first) {
++    std::filesystem::remove(std::string(path()) + ".done", error);
++  }
++  if (size == static_cast<std::uintmax_t>(-1)) {
++    if (!first) {
++      g_state.read = 0;
++    }
++    return;
++  }
++  if (first) {
++    g_state.read = size;
++  }
++  if (size < g_state.read) {
++    g_state.read = 0;    // a new file
++  }
++  if (size == g_state.read) {
++    return;
++  }
++  std::ifstream in(path(), std::ios::binary);
++  in.seekg(static_cast<std::streamoff>(g_state.read));
++  std::string line;
++  while (std::getline(in, line) && !in.eof()) {    // the last line may still be on its way
++    g_state.read += line.size() + 1;
++    if (!line.empty() && line.back() == '\r') {
++      line.pop_back();
++    }
++    g_state.lines.emplace_back(line, g_state.read);
++  }
++}
++
++// Carries out this frame's commands. Call once per frame.
++template <class Process>
++void run(SDL_Window* window, Process process) {
++  if (!enabled() || window == nullptr) {
++    return;
++  }
++  read_lines();
++  if (g_state.wait > 0 && --g_state.wait > 0) {
++    return;
++  }
++  std::uintmax_t done = 0;
++  while (!g_state.lines.empty() && g_state.wait == 0) {
++    const auto [line, end] = g_state.lines.front();
++    g_state.lines.pop_front();
++    done = end;
++    if (line.starts_with("wait ")) {
++      g_state.wait = std::max(0, std::atoi(line.c_str() + 5));
++    } else if (pad_command(line)) {
++      continue;
++    } else if (SDL_Event event; make_event(line, window, event)) {
++      process(event);
++    }
++  }
++  if (done != 0) {
++    std::ofstream(std::string(path()) + ".done", std::ios::binary) << done << '\n';
++  }
++}
++
++} // namespace aurora::fs_test_input
+diff --git a/lib/imgui.cpp b/lib/imgui.cpp
+index 406f83c..83f153e 100644
+--- a/lib/imgui.cpp
++++ b/lib/imgui.cpp
+@@ -1,6 +1,7 @@
+ #include "imgui.hpp"
+ 
+ #include <cstddef>
++#include <cfloat>
+ #include <cmath>
+ #include <cstring>
+ #include <memory>
+@@ -12,6 +13,7 @@
+ #include <SDL3/SDL_events.h>
+ #include <SDL3/SDL_render.h>
+ 
++#include "fs_test_input.hpp"
+ #include "internal.hpp"
+ #include "gfx/render_worker.hpp"
+ #include "input/router.hpp"
+@@ -236,9 +238,15 @@ void new_frame(const AuroraWindowSize& size) noexcept {
+     }
+     ImGui_ImplWGPU_NewFrame();
+   }
++  ImGuiIO& io = ImGui::GetIO();
++  // With the mouse of a test, the backend must not add the position of the real one. It adds the controllers too.
++  io.SetAppAcceptingEvents(!fs_test_input::enabled() || !fs_test_input::g_state.inside);
+   ImGui_ImplSDL3_NewFrame();
++  io.SetAppAcceptingEvents(true);
++  if (fs_test_input::enabled() && !fs_test_input::g_state.inside) {
++    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
++  }
+ 
+-  ImGuiIO& io = ImGui::GetIO();
+   io.DisplayFramebufferScale = framebufferScale;
+   ImGui::GetIO().DisplaySize = displaySize;
+   ImGui::NewFrame();
+diff --git a/lib/window.cpp b/lib/window.cpp
+index d71efa9..2e40abc 100644
+--- a/lib/window.cpp
++++ b/lib/window.cpp
+@@ -5,6 +5,7 @@
+ #include "imgui.hpp"
+ #include "webgpu/gpu.hpp"
+ #endif
++#include "fs_test_input.hpp"
+ #include "gamepad.hpp"
+ #include "input/router.hpp"
+ #include "input/sdl_input.hpp"
+@@ -179,7 +180,8 @@ bool query_native_client_size(uint32_t& width, uint32_t& height) noexcept {
+ 
+ void update_mouse_pointer() {
+ 	gamepad::set_mouse_pointer(0, 0, false);
+-	if (g_window == nullptr || SDL_GetMouseFocus() != g_window) {
++	const bool test = fs_test_input::enabled();
++	if (g_window == nullptr || !(test ? fs_test_input::g_state.inside : SDL_GetMouseFocus() == g_window)) {
+ 		return;
+ 	}
+ 
+@@ -190,7 +192,12 @@ void update_mouse_pointer() {
+ 
+ 	float x = 0;
+ 	float y = 0;
+-	SDL_GetMouseState(&x, &y);
++	if (test) {
++		x = fs_test_input::g_state.x * static_cast<float>(size.width);
++		y = fs_test_input::g_state.y * static_cast<float>(size.height);
++	} else {
++		SDL_GetMouseState(&x, &y);
++	}
+ 	x *= static_cast<float>(size.native_fb_width) / size.width;
+ 	y *= static_cast<float>(size.native_fb_height) / size.height;
+ 
+@@ -383,6 +390,9 @@ bool is_alt_enter_event(const SDL_Event& event) noexcept {
+ }
+ 
+ void process_event(SDL_Event& event) {
++  if (fs_test_input::ignored(event)) {
++    return;
++  }
+   const bool primaryWindow = targets_primary_window(&event);
+   switch (event.type) {
+   case SDL_EVENT_KEY_DOWN:
+@@ -571,6 +581,7 @@ const AuroraEvent* poll_events() {
+       break;
+     }
+   }
++  fs_test_input::run(g_window, process_event);
+   input::reconcile();
+   input::sdl::update_cursor();
+   update_mouse_pointer();

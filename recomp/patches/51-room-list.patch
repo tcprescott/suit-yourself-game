@@ -1,0 +1,27 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -5,6 +5,7 @@
+ #include "fs_menu.h"
+ #include "fs_miis.h"
+ #include "fs_party.h"
++#include "fs_room_browser.h"
+ #include "fs_settings.h"
+ #include "fs_title_label.h"
+ #include "settings_scale.h"
+@@ -2075,6 +2076,7 @@
+     }
+     FsMiiMaker::BetweenFrames();
+     FsParty::BetweenFrames();
++    FsRoomBrowser::BetweenFrames();
+     FsDownloads::BetweenFrames();
+     for (const AuroraEvent* ev = events; ev->type != AURORA_NONE; ++ev) {
+         if (ev->type == AURORA_SDL_EVENT) FsMiis::HandleEvent(ev->sdl);
+@@ -2164,6 +2166,7 @@
+     UpdateBootShaderState();
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsTitleLabel::Draw();
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsParty::Draw();
++    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsRoomBrowser::Draw();
+     FsMiiMaker::Draw();
+     FsMenu::PlaceBar(MenuScale());
+     float menuHeight = 0.0f;

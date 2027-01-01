@@ -1,0 +1,100 @@
+diff --git a/runtime/include/aurora_events.h b/runtime/include/aurora_events.h
+index 8d8a0c8..6e3403d 100644
+--- a/runtime/include/aurora_events.h
++++ b/runtime/include/aurora_events.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "fs_game_hold.h"
++#include "fs_menu.h"
+ #include "friend_code_keyboard.h"
+ #include "settings_overlay.h"
+ #include "steam_input_layout.h"
+@@ -13,6 +14,7 @@
+ #include <aurora/event.h>
+ #include <dolphin/gx/GXAurora.h>
+ 
++#include <algorithm>
+ #include <cstdlib>
+ #include <atomic>
+ #include <chrono>
+@@ -105,7 +107,8 @@ inline void ProcessAuroraEvents(const AuroraEvent* events) {
+             if (aurora_get_display_mode() == AURORA_DISPLAY_MODE_WINDOWED &&
+                 event->windowSize.width != 0 && event->windowSize.height != 0) {
+                 WindowPlacementPersistence::width = event->windowSize.width;
+-                WindowPlacementPersistence::height = event->windowSize.height;
++                WindowPlacementPersistence::height =
++                    event->windowSize.height - std::min(FsMenu::WindowGrowth(), event->windowSize.height - 1u);
+                 WindowPlacementPersistence::sizeDirty = true;
+                 WindowPlacementPersistence::changedAt = std::chrono::steady_clock::now();
+             }
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 9b2731d..6caf8f1 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -1837,14 +1837,14 @@ void DrawShaderCompilationStatus(float menuHeight) {
+     ImGui::PopStyleVar();
+ }
+ 
+-void DrawStartupScreen() {
++void DrawStartupScreen(float menuHeight) {
+     if (!StartupScreenVisible()) {
+         return;
+     }
+ 
+     const ImGuiViewport* viewport = ImGui::GetMainViewport();
+-    ImGui::SetNextWindowPos(viewport->Pos, ImGuiCond_Always);
+-    ImGui::SetNextWindowSize(viewport->Size, ImGuiCond_Always);
++    ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x, viewport->Pos.y + menuHeight), ImGuiCond_Always);
++    ImGui::SetNextWindowSize(ImVec2(viewport->Size.x, viewport->Size.y - menuHeight), ImGuiCond_Always);
+     ImGui::SetNextWindowBgAlpha(1.0f);
+     ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 255));
+     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+@@ -1874,7 +1874,7 @@ void DrawStartupScreen() {
+             ImGui::TextUnformatted(line);
+             nextY = ImGui::GetCursorPosY() + 4.0f;
+         }
+-        constexpr const char* kHint = "Press F10 to open settings";
++        const char* const kHint = menuHeight > 0.0f ? "The settings are in the menu bar above" : "Press F10 to open settings";
+         ImGui::SetWindowFontScale(0.8f);
+         const ImVec2 hintSize = ImGui::CalcTextSize(kHint);
+         ImGui::SetCursorPos(ImVec2(std::max(0.0f, (viewport->Size.x - hintSize.x) * 0.5f), nextY));
+@@ -2087,7 +2087,8 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+         if (ev->type != AURORA_SDL_EVENT) {
+             continue;
+         }
+-        if (FsInput::HandleEvent(ev->sdl, InputBindings::InputBlocked())) {
++        const bool onBar = ev->sdl.type >= SDL_EVENT_MOUSE_MOTION && ev->sdl.type <= SDL_EVENT_MOUSE_WHEEL && FsMenu::MouseOnBar();
++        if (FsInput::HandleEvent(ev->sdl, InputBindings::InputBlocked() || onBar)) {
+             continue;
+         }
+         if (IsMouseActivity(ev->sdl)) {
+@@ -2123,7 +2124,7 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+             ApplyInputBlockState();
+         }
+     }
+-    if (!GameHold::Covered() && (FsMenu::Active() || g_exitPromptOpen) && ImGui::GetCurrentContext() != nullptr) {
++    if (!GameHold::Covered() && (FsMenu::Active() || FsMenu::BarVisible() || g_exitPromptOpen) && ImGui::GetCurrentContext() != nullptr) {
+         FsMenu::BetweenFrames(MenuScale(), ImGui::GetIO().DisplayFramebufferScale.x);
+     }
+     ToolWindow::UpdateAll();
+@@ -2159,8 +2160,9 @@ void Draw() noexcept {
+     UpdateBootShaderState();
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsTitleLabel::Draw();
+     FsMiiMaker::Draw();
++    FsMenu::PlaceBar(MenuScale());
+     float menuHeight = 0.0f;
+-    if (FsMenu::Active() || g_exitPromptOpen || g_restartPromptOpen || controller_mapping_wizard::IsActive() ||
++    if (FsMenu::Active() || FsMenu::BarVisible() || g_exitPromptOpen || g_restartPromptOpen || controller_mapping_wizard::IsActive() ||
+         (!GameHold::Covered() && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))) {
+         ImGuiIO& io = ImGui::GetIO();
+         const float scale = MenuScale();
+@@ -2183,7 +2185,7 @@ void Draw() noexcept {
+     FsMiis::DrawNotice();
+     GameHold::DrawNotice(menuHeight);
+     ApplyInputBlockState();
+-    DrawStartupScreen();
++    DrawStartupScreen(menuHeight);
+ }
+ 
+ bool StartupScreenVisible() noexcept {

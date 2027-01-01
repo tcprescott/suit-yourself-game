@@ -1,0 +1,20 @@
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+index 5a95c79..e75a8e8 100644
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -69,6 +69,7 @@
+ #include "os_exit.h"
+ #include "ppc_runtime.h"
+ #include "aurora_events.h"
++#include "prepare_shaders.h"
+ #include "wiimote_host.h"
+ #include "discord_presence.h"
+ #include "steam_input_layout.h"
+@@ -1859,6 +1860,7 @@ int RuntimeMain(int argc, char** argv) {
+                   << (forceAspect ? (configWidescreen ? "16:9" : "4:3") : "surface (dynamic EGG canvas)")
+                   << std::endl;
+         g_auroraInitialized.store(true, std::memory_order_release);
++        if (!g_headless) FS_PrepareShaders();
+         GxWorker::SetWaitCallback(GuestWait::ServiceGuestTiming);
+         GxWorker::Start();
+ 

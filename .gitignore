@@ -1,0 +1,22 @@
+build*/
+
+# Game files. Never commit anything from the disc.
+*.iso
+*.rvz
+*.wbfs
+*.dol
+*.rel
+*.rso
+*.sel
+*.arc
+*.brres
+*.brsar
+*.brstm
+*.frb
+*.db
+__pycache__/
+
+# Made from the disc by recomp/setup.sh
+MAP.txt
+generated/
+private/

@@ -1,0 +1,1 @@
+game.on("salary", function() local m = setmetatable(table.create(800000, ""), {__tostring = table.concat}) for i = 1, 60 do string.format(string.rep("%*", 7000), table.unpack(table.create(7000, m))) end return 1 end)

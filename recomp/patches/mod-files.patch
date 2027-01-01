@@ -1,0 +1,19 @@
+diff --git a/runtime/src/hle/storage/dvd.cpp b/runtime/src/hle/storage/dvd.cpp
+--- a/runtime/src/hle/storage/dvd.cpp
++++ b/runtime/src/hle/storage/dvd.cpp
+@@ -1,3 +1,4 @@
++#include "fs_mods.h"
+ #include "hle_stubs.h"
+ #include "isa/big_endian.h"
+ #include "hle/dvd_contract.h"
+@@ -874,6 +875,10 @@ extern "C" void DVDInit_8015EA1C()
+     for (auto overlay = overlays.rbegin(); overlay != overlays.rend(); ++overlay) {
+         ScanOverlayRoot(*overlay);
+     }
++    // The mods' own files, in load order: the last mod that has a file wins.
++    for (const auto& folder : FsMods::FileFolders()) {
++        ScanDirectory(folder, "/");
++    }
+     RT_LOG(RT_TAG_DVD) << "disc index: " << vanillaEntryCount << " disc file(s), "
+               << (g_fileEntries.size() - vanillaEntryCount) << " overlay registration(s) from "
+               << overlays.size() << " root(s)" << std::endl;

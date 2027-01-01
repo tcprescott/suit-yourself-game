@@ -1,0 +1,28 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 88986df..dccd8da 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -2127,7 +2127,7 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+             ApplyInputBlockState();
+         }
+     }
+-    if (!GameHold::Covered() && (FsMenu::Active() || FsMenu::BarVisible() || g_exitPromptOpen) && ImGui::GetCurrentContext() != nullptr) {
++    if (!GameHold::Covered() && ImGui::GetCurrentContext() != nullptr) {
+         FsMenu::BetweenFrames(MenuScale(), ImGui::GetIO().DisplayFramebufferScale.x);
+     }
+     ToolWindow::UpdateAll();
+@@ -2183,12 +2183,14 @@ void Draw() noexcept {
+     } else {
+         FsMenu::Draw(1.0f); // does what was chosen in the menu bar of macOS
+     }
++    FsMenu::PushOverGame(MenuScale());
+     if (!StartupScreenVisible()) {
+         DrawShaderCompilationStatus(menuHeight);
+     }
+     DrawFpsOverlay(menuHeight);
+     FsMiis::DrawNotice();
+     GameHold::DrawNotice(menuHeight);
++    FsMenu::PopOverGame();
+     ApplyInputBlockState();
+     DrawStartupScreen(menuHeight);
+ }

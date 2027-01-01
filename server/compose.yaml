@@ -1,0 +1,26 @@
+# A server for players at home, or on a computer that they can reach directly:
+#   docker compose up -d --build
+#
+# For a server on the internet with encryption, set the name that points to it, and use the other parts too:
+#   export DOMAIN=play.example.com COMPOSE_FILE=compose.yaml:compose.proxy.yaml:compose.internet.yaml
+#   docker compose up -d --build
+name: suit-yourself
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: suit-yourself-server
+    init: true
+    restart: unless-stopped
+    ports: ["24517:24517"]
+    command: ["--finish", "60", "--pages", "/pages"]
+    volumes: ["./pages:/pages:ro"]
+    stop_grace_period: 61m  # Lets matches end first. "docker compose kill" doesn't wait.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "3" }

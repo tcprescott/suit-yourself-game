@@ -1,0 +1,33 @@
+diff --git a/lib/window.cpp b/lib/window.cpp
+index d71efa9..46817be 100644
+--- a/lib/window.cpp
++++ b/lib/window.cpp
+@@ -983,6 +983,28 @@ void set_present_surface_fill(bool fill) {
+   g_presentSurfaceFill.store(fill, std::memory_order_release);
+ }
+ 
++// Where the game's picture is in the window, without black bars, as parts of the window's width and height.
++bool get_picture_area(float& left, float& top, float& width, float& height) noexcept {
++  const auto size = get_window_size();
++  if (size.native_fb_width == 0 || size.native_fb_height == 0) {
++    return false;
++  }
++  left = top = 0;
++  width = height = 1;
++#ifdef AURORA_ENABLE_GX
++  const auto& source = webgpu::present_source();
++  float aspect = 0;
++  const auto viewport = get_present_aspect_ratio(aspect)
++      ? webgpu::calculate_present_viewport_for_aspect(size.native_fb_width, size.native_fb_height, aspect)
++      : webgpu::calculate_present_viewport(size.native_fb_width, size.native_fb_height, source.size.width, source.size.height);
++  left = viewport.left / size.native_fb_width;
++  top = viewport.top / size.native_fb_height;
++  width = viewport.width / size.native_fb_width;
++  height = viewport.height / size.native_fb_height;
++#endif
++  return width > 0 && height > 0;
++}
++
+ void lock_present_aspect_ratio(int width, int height) {
+   if (width <= 0 || height <= 0) {
+     unlock_present_aspect_ratio();

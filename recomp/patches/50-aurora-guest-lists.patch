@@ -1,0 +1,79 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 240a9a8..cd67e12 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -931,7 +931,7 @@ void handle_aurora(ByteReader& reader) noexcept {
+   } else if (subCmd == GX_AURORA_MTX_SOURCE) {
+     const u8 slot = reader.read<u8>();
+     const u64 address = reader.read<u64>();
+-    CHECK(slot < MaxPnMtx, "invalid position matrix slot {}", slot);
++    AURORA_ASSERT(slot < MaxPnMtx, "invalid position matrix slot {}", slot);
+     g_gxState.pnMtxSources[slot] = {.address = address};
+   } else if (subCmd == GX_AURORA_MTX_ARRAY_OBJECT) {
+     g_gxState.pnMtxArrayObject = reader.read<u64>();
+@@ -958,7 +958,7 @@ void handle_aurora(ByteReader& reader) noexcept {
+     }
+   } else if (subCmd == GX_AURORA_LOAD_TEX_POINTER) {
+ 	const auto id = reader.read<u8>();
+-	CHECK(id < MaxTextures, "invalid texture map id {}", id);
++	AURORA_ASSERT(id < MaxTextures, "invalid texture map id {}", id);
+ 	auto& slot = g_gxState.loadedTextures[id];
+ 	slot.data = reinterpret_cast<const void*>(reader.read<u64>());
+ 	slot.mWidth = 0;
+@@ -973,7 +973,7 @@ void handle_aurora(ByteReader& reader) noexcept {
+ 	g_gxState.dirty |= DirtyTextures;
+   } else if (subCmd == GX_AURORA_LOAD_TLUT_POINTER) {
+ 	const auto id = reader.read<u8>();
+-	CHECK(id < MaxTluts, "invalid tlut slot {}", id);
++	AURORA_ASSERT(id < MaxTluts, "invalid tlut slot {}", id);
+ 	auto& slot = g_gxState.loadedTluts[id];
+ 	slot.data = reinterpret_cast<const void*>(reader.read<u64>());
+ 	slot.format = static_cast<GXTlutFmt>(reader.read<u32>());
+@@ -984,7 +984,7 @@ void handle_aurora(ByteReader& reader) noexcept {
+ 	g_gxState.dirty |= DirtyTextures;
+   } else if (subCmd == GX_AURORA_LOAD_TEXOBJ) {
+     const auto texMapId = reader.read<u8>();
+-    CHECK(texMapId < MaxTextures, "invalid texture map id {}", texMapId);
++    AURORA_ASSERT(texMapId < MaxTextures, "invalid texture map id {}", texMapId);
+     auto& slot = g_gxState.loadedTextures[texMapId];
+     const auto newData = reinterpret_cast<const void*>(reader.read<u64>());
+     const u32 newWidth = reader.read<u32>();
+@@ -1014,7 +1014,7 @@ void handle_aurora(ByteReader& reader) noexcept {
+     }
+   } else if (subCmd == GX_AURORA_LOAD_TLUT) {
+     const auto idx = reader.read<u8>();
+-    CHECK(idx < MaxTluts, "invalid tlut slot {}", idx);
++    AURORA_ASSERT(idx < MaxTluts, "invalid tlut slot {}", idx);
+     auto& slot = g_gxState.loadedTluts[idx];
+     const auto newData = reinterpret_cast<const void*>(reader.read<u64>());
+     const auto newFormat = static_cast<GXTlutFmt>(reader.read<u32>());
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+index edeb954..9efed0b 100644
+--- a/lib/gx/fifo.cpp
++++ b/lib/gx/fifo.cpp
+@@ -360,6 +360,13 @@ void drain() {
+ const uint8_t* get_buffer_data() { return detail::sBufferData; }
+ uint32_t get_buffer_size() { return detail::sBufferSize; }
+ 
++// Zeros until the draw that began at `begin` has `bytes` of vertices, for a caller whose vertices may be cut short.
++void fill_draw(uint32_t begin, uint32_t bytes) {
++  while (detail::sBufferSize - begin < bytes) {
++    write_u8(0);
++  }
++}
++
+ void clear_buffer() {
+   const uint64_t processed = sProcessed.load(std::memory_order_acquire);
+   AURORA_ASSERT(sPublished.load(std::memory_order_acquire) == processed,
+diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
+index 179880e..4cc4c2f 100644
+--- a/lib/gx/fifo.hpp
++++ b/lib/gx/fifo.hpp
+@@ -121,6 +121,7 @@ void drain();
+ // Internal buffer inspection
+ const uint8_t* get_buffer_data();
+ uint32_t get_buffer_size();
++void fill_draw(uint32_t begin, uint32_t bytes);
+ void clear_buffer();
+ 
+ } // namespace aurora::gx::fifo

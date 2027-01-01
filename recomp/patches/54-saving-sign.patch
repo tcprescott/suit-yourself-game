@@ -1,0 +1,18 @@
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -6,6 +6,7 @@
+ #include "fs_miis.h"
+ #include "fs_party.h"
+ #include "fs_room_browser.h"
++#include "fs_saving_sign.h"
+ #include "fs_settings.h"
+ #include "fs_title_label.h"
+ #include "settings_scale.h"
+@@ -2171,6 +2172,7 @@
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsTitleLabel::Draw();
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsParty::Draw();
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsRoomBrowser::Draw();
++    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsSavingSign::Draw();
+     FsMiiMaker::Draw();
+     FsMenu::PlaceBar(MenuScale());
+     float menuHeight = 0.0f;

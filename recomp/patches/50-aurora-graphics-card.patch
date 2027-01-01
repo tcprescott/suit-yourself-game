@@ -1,0 +1,25 @@
+diff --git a/include/aurora/gfx.h b/include/aurora/gfx.h
+index 4273b2d..5de9301 100644
+--- a/include/aurora/gfx.h
++++ b/include/aurora/gfx.h
+@@ -151,6 +151,8 @@ typedef struct {
+   uint32_t stride;
+ } AuroraPictureTiming;
+ void aurora_get_picture_timing(AuroraPictureTiming* timing);
++// Whether the game runs on a graphics card of its own, not on graphics in the processor.
++bool aurora_has_own_graphics_card();
+ 
+ // When enabled, draws whose pipeline is still compiling are skipped instead of stalling.
+ void aurora_set_skip_unready_pipelines(bool enabled);
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 244e4a4..d3e0cdd 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -1346,3 +1346,7 @@ void aurora_enable_vsync(const bool enabled) {
+   aurora::webgpu::g_vsyncEnabled.store(enabled, std::memory_order_release);
+   aurora::window::push_custom_event(aurora::window::CustomEvent::RefreshSurface);
+ }
++
++bool aurora_has_own_graphics_card() {
++  return aurora::webgpu::g_adapterInfo.adapterType == wgpu::AdapterType::DiscreteGPU;
++}

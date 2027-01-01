@@ -1,0 +1,20 @@
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+index ec99a78..408eb31 100644
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -1730,6 +1730,15 @@ int RuntimeMain(int argc, char** argv) {
+         auroraConfig.windowHeight = RuntimeConfigFile::WindowHeight(auroraConfig.windowHeight);
+         auroraConfig.hasWindowPosition = RuntimeConfigFile::WindowPosition(
+             auroraConfig.windowPosX, auroraConfig.windowPosY);
++        // Without a size of the player's own, fit the screen. Earlier versions saved their first size, 854x480 or
++        // 640x480, as if the player had chosen it.
++        const uint32_t savedWidth = RuntimeConfigFile::WindowWidth(0), savedHeight = RuntimeConfigFile::WindowHeight(0);
++        if (savedWidth == 0 || savedHeight == 0 || (savedHeight == 480 && (savedWidth == 854 || savedWidth == 640))) {
++            auroraConfig.windowWidth = configWidescreen ? 854 : 640;
++            auroraConfig.windowHeight = 480;
++            auroraConfig.fitWindowToScreen = true;
++            auroraConfig.hasWindowPosition = false;
++        }
+         auroraConfig.allowJoystickBackgroundEvents = !g_headless;
+         auroraConfig.startHidden = g_headless;
+         auroraConfig.disableCopyFilter = RuntimeConfigFile::DisableCopyFilter(true);

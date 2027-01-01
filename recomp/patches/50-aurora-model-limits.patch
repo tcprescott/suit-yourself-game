@@ -1,0 +1,105 @@
+diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
+index 41b994fb0fb473e3e4a5dd4f8e59ab03555dc76c..e7ff932272251ab2ca8f2061ee60d9285310f1f2 100644
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -66,10 +66,15 @@ GXPixelFmt decode_pixel_fmt(u32 peCtrl, u32 cmode1) noexcept {
+   }
+ }
+ 
++// The registers can hold higher counts than the console has units, and a model file may bring any value. The counts
++// size loops over fixed arrays, so they stop at what exists.
++constexpr u8 limited_count(u32 value, u32 most) noexcept { return static_cast<u8>(value < most ? value : most); }
++constexpr u32 MaxChans = MaxColorChannels / 2; // colour and alpha are counted together
++
+ // genMode (0x00)
+ void bp_gen_mode(u8, u32 value) noexcept {
+-  g_gxState.numTexGens = reg_get(value, 4, 0);
+-  g_gxState.numChans = reg_get(value, 3, 4);
++  g_gxState.numTexGens = limited_count(reg_get(value, 4, 0), MaxTexCoord);
++  g_gxState.numChans = limited_count(reg_get(value, 3, 4), MaxChans);
+   g_gxState.numTevStages = reg_get(value, 4, 10) + 1;
+   u32 hwCull = reg_get(value, 2, 14);
+   // BP encodes front/back opposite the GX representation
+@@ -84,7 +89,7 @@ void bp_gen_mode(u8, u32 value) noexcept {
+     g_gxState.cullMode = static_cast<GXCullMode>(hwCull);
+     break;
+   }
+-  g_gxState.numIndStages = reg_get(value, 3, 16);
++  g_gxState.numIndStages = limited_count(reg_get(value, 3, 16), MaxIndStages);
+   g_gxState.xfRegValid.reset(0x09);
+   g_gxState.xfRegValid.reset(0x3F);
+ }
+@@ -764,7 +769,7 @@ constexpr auto kCpRegs = [] {
+ 
+ // numChans (0x09)
+ void xf_num_chans(u8, u32 value) noexcept {
+-  g_gxState.numChans = value;
++  g_gxState.numChans = limited_count(value, MaxChans);
+   g_gxState.bpRegValid.reset(0x00);
+ }
+ 
+@@ -812,19 +817,14 @@ void xf_mtx_index_a(u8, u32 value) noexcept {
+   g_gxState.currentPnMtx = reg_get(value, 6, 0) / 3;
+   g_gxState.cpRegValid.reset(0x30); // CP 0x30 also writes currentPnMtx
+   for (u32 i = 0; i < 4; i++) {
+-    auto texMtx = static_cast<GXTexMtx>(reg_get(value, 6, 6 + i * 6));
+-    assert(texMtx >= 0 && texMtx <= GXTexMtx::GX_IDENTITY);
+-    if (g_gxState.tcgs[i].mtx != texMtx) {
+-      g_gxState.tcgs[i].mtx = texMtx;
+-      g_gxState.dirty |= DirtyPipeline;
+-    }
++    set_tex_mtx_index(i, reg_get(value, 6, 6 + i * 6));
+   }
+ }
+ 
+ // Matrix index B (0x19)
+ void xf_mtx_index_b(u8, u32 value) noexcept {
+   for (u32 i = 0; i < 4 && (i + 4) < MaxTexCoord; i++) {
+-    g_gxState.tcgs[i + 4].mtx = static_cast<GXTexMtx>(reg_get(value, 6, i * 6));
++    set_tex_mtx_index(i + 4, reg_get(value, 6, i * 6));
+   }
+   g_gxState.cpRegValid.reset(0x40);
+ }
+@@ -834,7 +834,7 @@ void xf_dual_tex(u8, u32 value) noexcept { g_gxState.dualTex = (value & 1) != 0;
+ 
+ // numTexGens (0x3F)
+ void xf_num_texgens(u8, u32 value) noexcept {
+-  g_gxState.numTexGens = value;
++  g_gxState.numTexGens = limited_count(value, MaxTexCoord);
+   g_gxState.bpRegValid.reset(0x00);
+ }
+ 
+@@ -876,7 +876,9 @@ void xf_post_mtx(u8 reg, u32 value) noexcept {
+   if (tcIdx >= MaxTexCoord) {
+     return;
+   }
+-  g_gxState.tcgs[tcIdx].postMtx = static_cast<GXPTTexMtx>(reg_get(value, 6, 0) + 64);
++  // 0 to 59 are rows of the twenty matrices, 61 is the identity; nothing lies at the rest.
++  const u32 row = reg_get(value, 6, 0);
++  g_gxState.tcgs[tcIdx].postMtx = row < MaxPTTexMtx * 3 ? static_cast<GXPTTexMtx>(row + 64) : GX_PTIDENTITY;
+   g_gxState.tcgs[tcIdx].normalize = reg_get(value, 1, 8) != 0;
+ }
+ 
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+index e091262726e118e3b37c4e9d12e28d76cca8b54f..0c117825a831edb31703b19e8819140c9e1784cf 100644
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -331,10 +331,15 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
+     }
+   }
+ 
+-	if (config.zTextureOp != GX_ZT_DISABLE) {
++	if (config.zTextureOp != GX_ZT_DISABLE && config.tevStageCount > 0) {
+ 		const auto& stage = config.tevStages[config.tevStageCount - 1];
+-		info.sampledTexCoords.set(stage.texCoordId);
+-		info.sampledTextures.set(stage.texMapId);
++		// A list can ask for a depth picture and name none.
++		if (stage.texCoordId < MaxTexCoord) {
++			info.sampledTexCoords.set(stage.texCoordId);
++		}
++		if (stage.texMapId < MaxTextures) {
++			info.sampledTextures.set(stage.texMapId);
++		}
+ 		info.usesZTexture = true;
+ 	}
+ 

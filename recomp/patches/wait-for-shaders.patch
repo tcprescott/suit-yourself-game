@@ -1,0 +1,17 @@
+diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
+index 7ad60be..6587608 100644
+--- a/runtime/include/runtime_config.h
++++ b/runtime/include/runtime_config.h
+@@ -309 +309 @@ inline void EnsureConfigFile() {
+-              "skip_unready_pipelines = true\n"
++              "skip_unready_pipelines = false\n"
+@@ -1125 +1125 @@ inline uint32_t FrameInterpolationAhead(uint32_t fallback = 0) {
+-inline bool SkipUnreadyPipelines(bool fallback = true) {
++inline bool SkipUnreadyPipelines(bool fallback = false) {
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 795bdfc..78a90fc 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -111 +111 @@ int g_displayMode = [] {
+-bool g_skipUnreadyPipelines = RuntimeConfigFile::SkipUnreadyPipelines(true);
++bool g_skipUnreadyPipelines = RuntimeConfigFile::SkipUnreadyPipelines(false);

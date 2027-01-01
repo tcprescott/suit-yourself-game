@@ -1,0 +1,38 @@
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index f87c195..f5c451b 100644
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -266,6 +266,13 @@ Vec2<uint32_t> logical_fb_size() noexcept {
+   return gfx::is_offscreen() ? gfx::get_render_target_size() : vi::configured_fb_size();
+ }
+ 
++// Scaling can leave an edge a hair short of a whole pixel (938.99994 for 939). Direct3D 12 then does not draw that last
++// column or row, although its pixel centers are covered. Moves of less than the rasterizer's 1/256 pixel are invisible.
++static float snap_viewport_edge(float edge) noexcept {
++  const float whole = std::round(edge);
++  return std::abs(edge - whole) < 1.f / 256.f ? whole : edge;
++}
++
+ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept {
+   if (g_gxState.viewportPolicy == AURORA_VIEWPORT_NATIVE) {
+     return logicalViewport;
+@@ -279,11 +286,15 @@ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcep
+ 
+   const float scaleX = static_cast<float>(targetWidth) / static_cast<float>(logicalFbWidth);
+   const float scaleY = static_cast<float>(targetHeight) / static_cast<float>(logicalFbHeight);
++  const float left = snap_viewport_edge(logicalViewport.left * scaleX);
++  const float top = snap_viewport_edge(logicalViewport.top * scaleY);
++  const float right = snap_viewport_edge((logicalViewport.left + logicalViewport.width) * scaleX);
++  const float bottom = snap_viewport_edge((logicalViewport.top + logicalViewport.height) * scaleY);
+   return {
+-      .left = logicalViewport.left * scaleX,
+-      .top = logicalViewport.top * scaleY,
+-      .width = logicalViewport.width * scaleX,
+-      .height = logicalViewport.height * scaleY,
++      .left = left,
++      .top = top,
++      .width = right - left,
++      .height = bottom - top,
+       .znear = logicalViewport.znear,
+       .zfar = logicalViewport.zfar,
+   };
