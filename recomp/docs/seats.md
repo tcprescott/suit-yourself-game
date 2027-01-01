@@ -2,7 +2,8 @@
 
 Two things in the turn menu, under Other:
 
-- "Out for lunch" lets the computer play for you until you come back. This is the original's own.
+- "Out for lunch" lets the computer play for you until you come back. This is the original's own. On a phone,
+  "I'm back" gives you the seat again, in your own turn at its next turn menu.
 - "Concede" gives the match up. After a question, the computer plays your seat to the end so that the others keep a
   normal match, and you come last whatever happens. The match ends at once when only one player who did not concede is
   left, or no person.

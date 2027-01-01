@@ -105,7 +105,7 @@ core. Real matches send
 far less: two players sent 178 messages in 8 minutes, 3 kB together.
 
 A room closes after 24 hours at the latest. Each network, which is one home, can make 10 rooms and join 40 times a minute, try 10 wrong codes, have 32 connections, and have
-2 rooms in the public list. Titles and names there go through the same filter as on our server. Every connection has a limit for
+2 rooms in the public list. Phones in a room that takes hundreds count on their own: 300 from one network at once, and 900 that join in a minute. Titles and names there go through the same filter as on our server. Every connection has a limit for
 messages and bytes, and one that doesn't keep up is closed. All rooms share one program. If it crashes or its computer restarts, the players' games
 [bring the running matches back](coming-back.md) as soon as it runs again, if that takes less than five minutes.
 

@@ -54,9 +54,9 @@ bool Ours() { return FsOnline::IsOurs(); }
 
 // The part that isn't about a server, so it is the same with any: fs_update.h.
 void ExplainUpdates() {
-    Say(Words("Once a day, the game asks GitHub for a new\nversion. GitHub sees your network address.\nTo turn that off, open Updates in the Suit\nYourself menu.",
-              "Une fois par jour, le jeu cherche une mise\nà jour sur GitHub, qui voit votre adresse\nréseau. Pour l'arrêter : Mises à jour,\ndans le menu Suit Yourself.",
-              "Una vez al día, el juego busca en GitHub\nuna versión nueva. GitHub ve tu dirección\nde red. Para desactivarlo: Actualizaciones,\nen el menú Suit Yourself."));
+    Say(Words("Once a day, the game asks GitHub for a new\nversion. GitHub sees your network address.\nTo turn that off, open Help and about in\nthe Suit Yourself menu.",
+              "Une fois par jour, le jeu cherche une mise\nà jour sur GitHub, qui voit votre adresse\nréseau. Pour l'arrêter : Aide et à\npropos, dans le menu Suit Yourself.",
+              "Una vez al día, el juego busca en GitHub\nuna versión nueva. GitHub ve tu dirección\nde red. Para desactivarlo: Ayuda e\ninformación, en el menú Suit Yourself."));
 }
 
 // Only what is true of this version. The policy says the same at more length, and installer/app/suit_yourself/agreement.py

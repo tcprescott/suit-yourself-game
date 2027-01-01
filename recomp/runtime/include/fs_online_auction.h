@@ -19,6 +19,8 @@ struct Now {
 // From the host. False when it makes no sense.
 bool Arrived(const uint8_t* data, std::size_t size, uint8_t attempt);
 void Clear();
+// From a match log, for an auction in which this computer doesn't decide: a bidder of the three, or a negative number for its end.
+void Replay(const Now& now, int bidder, uint32_t price);
 
 // The first auction of a match begins with an explanation, which waits for decisions that the later ones don't have.
 bool IsNew();

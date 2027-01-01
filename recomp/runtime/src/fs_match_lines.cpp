@@ -14,7 +14,6 @@
 #include <aurora/imgui.h>
 #include <imgui.h>
 
-#include "fs_online_match.h"
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
@@ -290,7 +289,7 @@ Laid Lay(const Line& line, float widest, int most) {
 
 uint32_t SeatColor(int seat) {
     constexpr uint32_t kColors = 0x80417720u + 72;    // the game's own table, red first
-    const uint32_t settings = seat < 0 || seat > 3 || !OnlineMatch::InMatch() ? 0 : Memory::Read32(0x8081727Cu);
+    const uint32_t settings = seat < 0 || seat > 3 ? 0 : Memory::Read32(0x8081727Cu);
     if (settings == 0) return kNeutral;
     const uint32_t info = settings + 0x218u + static_cast<uint32_t>(seat) * 0x84u;
     const uint32_t color = Memory::Read32(kColors + std::min(Memory::Read32(info + 0x6C), 15u) * 4);

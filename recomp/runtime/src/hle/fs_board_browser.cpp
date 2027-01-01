@@ -292,8 +292,7 @@ std::string Missing() {
 
 // ---- where everything is, in the units of fs_panel_art.h ----
 
-constexpr Box kPanel{-280, 119, 280, 395}, kSearch{-266, 131, -17, 154}, kList{-266, 162, -25, 382}, kBar{-22, 162, -16.5f, 379}, kSide{-7, 162, 266, 379}, kPicture{-6, 163, 265, 262},
-    kPrompt{73, 413.5f, 256, 438.5f};
+constexpr Box kPanel{-280, 119, 280, 395}, kSearch{-266, 131, -17, 154}, kList{-266, 162, -25, 382}, kBar{-22, 162, -16.5f, 379}, kSide{-7, 162, 266, 379}, kPicture{-6, 163, 265, 262};
 constexpr std::array<Box, 2> kPills = {Box{-10, 131, 122, 154}, Box{130, 131, 266, 154}};
 constexpr float kRowNext = 27.5f, kRowHigh = 24, kActionTop = 352, kActionBottom = 379, kOptionHigh = 22;
 
@@ -647,12 +646,7 @@ void TakeButtons(uint32_t& hold, uint32_t& other) {
     if (std::exchange(wasOpen, IsOpen()) && !IsOpen()) swallowed = now;
     if (!IsOpen()) {
         if (g_gameList > 0) {
-            bool open = (now & ~before & kPrevious) != 0;
-            if (const auto mouse = Mouse(); mouse && kPrompt.has(mouse->first, mouse->second)) {
-                FsInput::SetOver(FsInput::Over::Nothing);
-                open |= FsInput::TakeClick();
-            }
-            if (open) {
+            if ((now & ~before & kPrevious) != 0) {    // the prompt is the game's; see custom_boards.cpp
                 swallowed |= now;
                 OpenOverGameList();
             }
@@ -701,17 +695,12 @@ void TakeButtons(uint32_t& hold, uint32_t& other) {
 }
 
 void BetweenFrames() {
-    if (IsOpen() || g_gameList > 0) FsPictureText::NeedFont();
+    if (IsOpen()) FsPictureText::NeedFont();
 }
 
 void Draw() {
-    if (!IsOpen() && g_gameList == 0) return;
-    const auto picture = FsPictureText::Picture();
-    if (!picture) return;
-    if (IsOpen()) return DrawPanel(*ImGui::GetBackgroundDrawList(), *picture);
-    const FsInput::Hint hint = FsInput::HintFor(kPrevious);
-    const bool pad = FsInput::LastDevice() == FsInput::Device::Pad;
-    FsPanelArt::Prompt(*ImGui::GetBackgroundDrawList(), *picture, kPrompt, pad ? hint.pad : hint.key, Words("Find a board", "Trouver un plateau", "Buscar tablero"), false);
+    if (!IsOpen()) return;
+    if (const auto picture = FsPictureText::Picture()) DrawPanel(*ImGui::GetBackgroundDrawList(), *picture);
 }
 
 } // namespace FsBoardBrowser

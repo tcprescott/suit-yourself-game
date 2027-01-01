@@ -35,6 +35,7 @@
 #include "fs_mods.h"
 #include "fs_replay.h"
 #include "fs_seats.h"
+#include "fs_shared_replay.h"
 #include "fs_test_cpu.h"
 #include "fs_test_play.h"
 #include "fs_trades.h"
@@ -425,6 +426,8 @@ std::string Headline(const std::string& event, const std::vector<Fact>& facts, c
         return who + " plays venture card " + std::to_string(card) + (text.empty() ? "" : ": " + text);
     }
     if (event == "land_card") return "Mods choose " + (Find(facts, "card") == 0 ? "no card" : "venture card " + number("card")) + " for stopping on " + where;
+    if (event == "given_card") return who + " gets venture card " + number("card") + " from a mod";
+    if (event == "audience") return "The audience has voted: " + number("votes_1") + ", " + number("votes_2") + ", " + number("votes_3") + " and " + number("votes_4") + " votes for the choices";
     if (event == "hand_over") return who + " leaves the seat to the computer";
     if (event == "time_up") return who + " has no time left, so the computer finishes this turn";
     if (event == "take_back") return who + " is back";
@@ -575,6 +578,8 @@ void Start() {
     json += ",\"salary_step\":" + std::to_string(Get(g_before, kSalaryStep)) + ",\"largest_roll\":" + std::to_string(Get(g_before, kLargestRoll));
     // A log that was switched on during a match has no beginning to play again from.
     json += std::string(",\"from_the_beginning\":") + (g_seenStart && turns == 0 && g_frame <= 1 ? "true" : "false");
+    // An online match has what all players drew in the log. The replay of one hasn't, so that can't be played again itself.
+    if (OnlineMatch::Playing() || SharedReplay::On()) json += std::string(",\"shared_draws\":") + (OnlineMatch::FromTheStart() ? "true" : "false");
     json += ",\"trade_offers\":" + std::to_string(FsTrades::Limit());
     json += ",\"seed\":" + (g_seenStart ? Words(g_seed) : "null") + ",\"settings\":" + (g_seenStart ? Quote(g_settings) : "null") + ",\"mods\":[";
     std::string mods;
@@ -628,7 +633,10 @@ std::string NameOfSquare(int square) {
     const std::string name = SquareName(board, square);
     return name.substr(0, name.rfind(" #"));
 }
-std::string NameOfType(int type) { return Message(Memory::Read32(kSquareNames + static_cast<uint32_t>(type) * 20)); }
+std::string NameOfType(int type) {
+    if (type == 0x37) return Message(3378);    // "Three-star shop": the game's list has no name for it
+    return Message(Memory::Read32(kSquareNames + static_cast<uint32_t>(type) * 20));
+}
 std::string NameOfDistrict(int district) {
     static Board board;
     Now(board);
@@ -669,6 +677,10 @@ void Decision(uint32_t data) {
     Line("\"event\":\"decision\",\"player\":" + std::to_string(static_cast<int8_t>(Memory::Read8(data + 5)) + 1) + ",\"mode\":" +
          std::to_string(static_cast<int16_t>(Memory::Read16(data))) + ",\"data\":" + Quote(Hex(data, 0x18)) +
          ",\"random\":" + Words(Seed()));
+}
+
+void Data(const std::string& json) {
+    if (g_on && g_open) Line(json);
 }
 
 void ModChanged(const char* event, int player, int before, int after) {
@@ -781,6 +793,7 @@ REGISTER_NATIVE_WRAPPER_AS(0xF00CC63C, FS_MatchMade, "FS_MatchMade");
 
 extern "C" void FS_MatchTakenDown(CpuContext* ctx) {
     static const auto next = ::GuestFunctions::NextTranslation(0x800CDF2Cu);
+    OnlineMatch::LogEnds();
     MatchLog::MatchEnding();
     Replay::MatchEnding();
     OnlineMatch::MatchEnding();
@@ -799,6 +812,7 @@ extern "C" void FS_MatchFrame(CpuContext* ctx) {
     static const auto next = ::GuestFunctions::NextTranslation(0x800C35A0u);
     const uint32_t progress = ctx->gpr[3];
     if (!OnlineMatch::BeforeStep(ctx, progress)) return;
+    Replay::BeforeStep();
     ctx->gpr[3] = progress;
     FsMods::BeforeStep(ctx);
     FsTestCpu::BeforeFrame();
@@ -809,6 +823,7 @@ extern "C" void FS_MatchFrame(CpuContext* ctx) {
     FsChatter::BeforeFrame(progress);
     (*next)(ctx);
     OnlineMatch::AfterStep(ctx, progress);
+    SharedReplay::AfterStep(ctx, progress);
     MatchLog::Tick(progress);
 }
 REGISTER_NATIVE_WRAPPER_AS(0xF00C35A0, FS_MatchFrame, "FS_MatchFrame");

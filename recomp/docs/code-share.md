@@ -6,22 +6,22 @@ replaces another 332, mostly those that dealt with the Wii's own hardware and sy
 <!-- code_share.py writes from here -->
 | The original's code | Functions | Share of functions | Share of machine code |
 | --- | --- | --- | --- |
-| Unchanged | 13,154 | 95.2% | 92.5% |
+| Unchanged | 13,153 | 95.2% | 92.4% |
 | Edited: the HOME Menu or access to the Wii's hardware turned off | 35 | 0.3% | 0.4% |
-| Extended: new code runs too, and calls the original | 284 | 2.1% | 5.6% |
+| Extended: new code runs too, and calls the original | 285 | 2.1% | 5.7% |
 | Replaced by Suit Yourself | 14 | 0.1% | 0.1% |
 | Replaced by WiiCompiled, which stands in for the Wii | 332 | 2.4% | 1.5% |
 | **All** | **13,819** | | **4.23 MB** |
 
 | New code of Suit Yourself | Lines | Share of the new code |
 | --- | --- | --- |
-| The game itself | 46,987 | 70.1% |
-| Tests, tools and example mods | 12,402 | 18.5% |
-| The online server | 2,495 | 3.7% |
-| The installer and the build | 2,218 | 3.3% |
-| Changes to WiiCompiled and Aurora | 2,046 | 3.1% |
-| The page for phones as controllers | 889 | 1.3% |
-| **All** | **67,037** | |
+| The game itself | 51,412 | 68.4% |
+| Tests, tools and example mods | 15,608 | 20.8% |
+| The installer and the build | 2,517 | 3.3% |
+| The online server | 2,495 | 3.3% |
+| Changes to WiiCompiled and Aurora | 2,109 | 2.8% |
+| The page for phones as controllers | 1,076 | 1.4% |
+| **All** | **75,217** | |
 
 | Code of others that takes the place of the Wii | Lines |
 | --- | --- |
@@ -29,7 +29,7 @@ replaces another 332, mostly those that dealt with the Wii's own hardware and sy
 | Aurora, its graphics part | 70,034 |
 <!-- to here -->
 
-Counted on 2027-01-01, with all features of version 0.2.0 in.
+Counted on 2027-01-01, with all features of version 0.3.0 in.
 
 ## What the numbers mean
 

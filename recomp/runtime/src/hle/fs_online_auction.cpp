@@ -6,6 +6,7 @@
 
 #include "fs_guest.h"
 #include "fs_online_match.h"
+#include "fs_shared_replay.h"
 #include "guest_function_imports.h"
 #include "hle_stubs.h"
 #include "memory.h"
@@ -71,6 +72,10 @@ bool Arrived(const uint8_t* data, std::size_t size, uint8_t attempt) {
 
 void Clear() { g_bids.clear(); }
 
+void Replay(const Now& now, int bidder, uint32_t price) {
+    g_bids.push_back({now.attempt, now.decisions, bidder < 0 ? kOver : static_cast<uint8_t>(bidder), price});
+}
+
 uint32_t Explains() { return Memory::Read32(Memory::Read32(0x80817708u) + kProgressAuction) + kExplains; }    // Game::GameProgress
 bool IsNew() { return Memory::Read8(Explains()) != 0; }
 void SetNew(bool isNew) { Memory::Write8(Explains(), isNew); }
@@ -87,22 +92,33 @@ void Hold(CpuContext* ctx, uint32_t progress) {
 }
 }  // namespace OnlineAuction
 
+namespace OnlineAuction {
+namespace {
+// In an online match, or in the replay of one.
+std::optional<Now> AuctionNow() {
+    const auto now = OnlineMatch::Auction();
+    return now ? now : SharedReplay::Auction();
+}
+}  // namespace
+}  // namespace OnlineAuction
+
 // Game::GameInputSignal::SyncData(what, out, size, fill)
 extern "C" void FS_AuctionBid(CpuContext* ctx) {
     static const auto next = ::GuestFunctions::NextTranslation(0x80097440u);
-    const auto now = ctx->gpr[3] == OnlineAuction::kBidData ? OnlineMatch::Auction() : std::nullopt;
-    if (now && OnlineAuction::TakesBid(ctx, *now)) return;
+    const auto now = ctx->gpr[3] == OnlineAuction::kBidData ? OnlineAuction::AuctionNow() : std::nullopt;
     const uint32_t out = ctx->gpr[4];
-    (*next)(ctx);
-    if (now && ctx->gpr[3] != 0 && Memory::Read32(out) < OnlineAuction::kBidders)
-        OnlineAuction::Send(*now, static_cast<uint8_t>(Memory::Read32(out)), Memory::Read32(out + 4));
+    const bool taken = now && OnlineAuction::TakesBid(ctx, *now);
+    if (!taken) (*next)(ctx);
+    if (!now || ctx->gpr[3] == 0 || Memory::Read32(out) >= OnlineAuction::kBidders) return;
+    if (!taken) OnlineAuction::Send(*now, static_cast<uint8_t>(Memory::Read32(out)), Memory::Read32(out + 4));
+    OnlineMatch::BidCounts(static_cast<int>(Memory::Read32(out)), Memory::Read32(out + 4));
 }
 REGISTER_NATIVE_WRAPPER_AS(0xF0097440, FS_AuctionBid, "FS_AuctionBid");
 
 // Network::WiFiMatching::SyncSignal(what, whether it is so here)
 extern "C" void FS_AuctionOver(CpuContext* ctx) {
     static const auto next = ::GuestFunctions::NextTranslation(0x8014CC28u);
-    const auto now = ctx->gpr[3] == OnlineAuction::kOverSignal ? OnlineMatch::Auction() : std::nullopt;
+    const auto now = ctx->gpr[3] == OnlineAuction::kOverSignal ? OnlineAuction::AuctionNow() : std::nullopt;
     if (!now) return (*next)(ctx);
     bool over = ctx->gpr[4] != 0;
     if (now->decides) {
@@ -112,7 +128,7 @@ extern "C" void FS_AuctionOver(CpuContext* ctx) {
         over = bid != nullptr && bid->bidder == OnlineAuction::kOver;
     }
     if (over && !now->decides) OnlineAuction::g_bids.pop_front();
-    if (over) OnlineMatch::AuctionOver();
+    if (over) OnlineMatch::Playing() ? OnlineMatch::AuctionOver() : SharedReplay::AuctionOver();
     ctx->gpr[3] = over ? 1 : 0;
 }
 REGISTER_NATIVE_WRAPPER_AS(0xF014CC28, FS_AuctionOver, "FS_AuctionOver");

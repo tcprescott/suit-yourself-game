@@ -14,6 +14,8 @@ add_executable(modcheck modcheck.cpp)
 target_link_libraries(modcheck PRIVATE mod_check)
 add_executable(modcheck_tests tests.cpp)
 target_link_libraries(modcheck_tests PRIVATE mod_check)
+add_executable(mod_copies copies.cpp)
+target_link_libraries(mod_copies PRIVATE mod_check)
 
 # Every built-in mod and example, and every script in the documentation.
 enable_testing()
@@ -22,3 +24,4 @@ add_test(NAME builtin COMMAND modcheck --strict "${ROOT}/libs/scripting/builtin"
 add_test(NAME guide COMMAND modcheck --strict "${ROOT}/recomp/docs/modding" "${ROOT}/recomp/docs/mods.md")
 add_test(NAME events_in_docs COMMAND modcheck --documented "${ROOT}/recomp/docs/mods.md" "${ROOT}/recomp/docs/modding/ai-instructions.md")
 add_test(NAME mistakes COMMAND modcheck_tests)
+add_test(NAME two_copies COMMAND mod_copies "${ROOT}/libs/scripting/examples" "${ROOT}/libs/scripting/builtin")

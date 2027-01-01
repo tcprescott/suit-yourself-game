@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version, such as 0.2.0
+        description: Version, such as 0.3.0
         required: true
       runs:
         description: Numbers of the Installers runs with the files, separated by spaces

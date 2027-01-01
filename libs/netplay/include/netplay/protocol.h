@@ -20,7 +20,8 @@ constexpr size_t kMaxName = 32;  // Bytes of UTF-8.
 constexpr size_t kCodeLength = 6;
 constexpr uint8_t kHostId = 0;
 constexpr uint8_t kEveryone = 0xFF;
-constexpr size_t kMaxPhones = 8;
+constexpr size_t kMaxPhones = 250;    // In a room with kFeatureCrowd.
+constexpr size_t kFewPhones = 8;      // In any other.
 constexpr size_t kMaxFromPhone = 2 * 1024;
 constexpr size_t kMaxToPhone = 16 * 1024;
 constexpr size_t kMaxWatchers = 8;
@@ -40,6 +41,7 @@ enum class Msg : uint8_t {
     AllowWatchers = 10,
     RemoveWatcher = 11,
     ToWatcher = 12,
+    ToPhones = 13,
     LetWatcherIn = 15,
     // Both ways.
     Data = 16,
@@ -75,7 +77,8 @@ enum class Watching : uint8_t { Nobody, RoomCode, OwnCode, Ask };
 
 constexpr uint8_t kFeatureWatch = 2;  // Watching a match.
 constexpr uint8_t kFeatureReturn = 4;  // Players can come back into a running match, also after the server has restarted.
-constexpr uint8_t kServerFeatures = kFeatureList | kFeatureWatch | kFeatureReturn;  // Of the server in this library.
+constexpr uint8_t kFeatureCrowd = 8;   // Hundreds of phones in the room, and ToPhones.
+constexpr uint8_t kServerFeatures = kFeatureList | kFeatureWatch | kFeatureReturn | kFeatureCrowd;  // Of the server in this library.
 
 enum class ErrorCode : uint8_t {
     None = 0,
@@ -149,6 +152,12 @@ struct RoomList {
 
 // What became of a host's wish to have its room in the list. A listed room that is full or in a match isn't shown.
 enum class ListState : uint8_t { Off = 0, On = 1, ListFull = 2, TooManyRooms = 3, BadWords = 4 };
+
+// A text for some phones. Many of these travel in one message.
+struct PhoneText {
+    std::vector<uint8_t> phones;
+    std::string text;
+};
 
 class Writer {
 public:

@@ -8,7 +8,7 @@ else()
 endif()
 option(PARTY_TESTS "Build the tests" ${PARTY_TOP_LEVEL})
 
-add_library(party STATIC src/message.cpp src/name.cpp src/qr.cpp)
+add_library(party STATIC src/message.cpp src/name.cpp src/qr.cpp src/team.cpp)
 target_include_directories(party PUBLIC include)
 target_compile_features(party PUBLIC cxx_std_17)
 if(MSVC)

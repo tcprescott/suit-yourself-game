@@ -1,15 +1,17 @@
 // Keeps every roll of the match. The game itself forgets a roll as soon as the player has moved.
 //
-// The rolls are also written to a file after each one, because a match can be suspended and resumed another day.
+// The rolls are also written to a file after each one and at a quick save, because a match can be suspended and resumed another day.
 //
 // Addresses are Fortune Street USA's (ST7E01 rev 0), named after main.sel.
 #include "fs_dice.h"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <system_error>
 
 #include "fs_guest.h"
@@ -32,6 +34,8 @@ constexpr uint32_t kPrizeRoll = 0x22814u;             // in Game::GameProgress
 std::vector<Roll> g_rolls;
 bool g_complete = true;
 int g_player = 0;    // who rolls
+int g_secondsBefore = 0;    // played before the match was suspended, or -1 when that isn't known
+std::chrono::steady_clock::time_point g_since;
 
 int Read(uint32_t address) { return static_cast<int32_t>(Memory::Read32(address)); }
 uint32_t PlayerAt(int player) { return FsGuest::kPlayers + static_cast<uint32_t>(player) * FsGuest::kPlayerSize; }
@@ -50,7 +54,9 @@ std::string MatchName() {
 void Save() {
     if (Replay::IsReplay()) return;    // the file may belong to the player's quick save
     std::ofstream file(File(), std::ios::binary | std::ios::trunc);
-    file << MatchName() << '\n' << (g_complete ? "complete" : "resumed") << '\n';
+    file << MatchName() << '\n' << (g_complete ? "complete" : "resumed");
+    if (const int seconds = Seconds(); seconds >= 0) file << ' ' << seconds;
+    file << '\n';
     for (const Roll& roll : g_rolls) file << roll.turn << ' ' << roll.player << ' ' << roll.value << ' ' << static_cast<int>(roll.kind) << '\n';
 }
 
@@ -59,14 +65,22 @@ bool Load() {
     std::string name, state;
     if (!std::getline(file, name) || !std::getline(file, state) || name != MatchName()) return false;
     g_rolls.clear();
-    g_complete = state == "complete";
+    std::istringstream words(state);    // the time was added later
+    std::string word;
+    int seconds = -1;
+    words >> word;
+    if (!(words >> seconds)) seconds = -1;
+    g_complete = word == "complete";
     Roll roll;
     for (int kind = 0; file >> roll.turn >> roll.player >> roll.value >> kind;) {
         if (roll.player < 0 || roll.player > 3 || kind < Roll::Free || kind > Roll::Prize) break;
         roll.kind = static_cast<Roll::Kind>(kind);
         g_rolls.push_back(roll);
     }
-    if (!g_rolls.empty() && g_rolls.back().turn >= Read(kTurnCount) - 4) return true;    // each player's turn counts
+    if (!g_rolls.empty() && g_rolls.back().turn >= Read(kTurnCount) - 4) {    // each player's turn counts
+        g_secondsBefore = seconds;
+        return true;
+    }
     g_rolls.clear();    // it is from another match with the same players
     return false;
 }
@@ -81,10 +95,16 @@ std::string Thousands(int number) {
 
 const std::vector<Roll>& Rolls() { return g_rolls; }
 bool Complete() { return g_complete; }
+int Seconds() {
+    if (g_secondsBefore < 0) return -1;
+    return g_secondsBefore + static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - g_since).count());
+}
 
 void MatchStarting() {
     g_rolls.clear();
     g_complete = true;
+    g_secondsBefore = 0;
+    g_since = std::chrono::steady_clock::now();
 }
 
 Roll::Kind BeforeRoll(uint32_t progress) {
@@ -101,9 +121,16 @@ void Rolled(Roll::Kind kind, int value) {
     Save();
 }
 
+void Suspended() {
+    if (!g_rolls.empty()) Save();    // without a roll there is nothing to go on with, and the file may be another match's
+}
+
 void Restored() {
     const int turn = Read(kTurnCount), player = Read(FsGuest::kCurrentPlayer);
-    if (g_rolls.empty() && turn > 0 && !Load()) g_complete = false;
+    if (g_rolls.empty() && turn > 0 && !Load()) {
+        g_complete = false;
+        g_secondsBefore = -1;
+    }
     // The turn that begins now, and all after it, will be played again.
     const auto again = std::ranges::find_if(g_rolls, [&](const Roll& roll) { return roll.turn > turn || (roll.turn == turn && roll.player == player); });
     g_rolls.erase(again, g_rolls.end());

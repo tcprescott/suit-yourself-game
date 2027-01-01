@@ -6,20 +6,26 @@
 #include "menu_shot.cpp"
 #undef main
 
+#include <array>
 #include <chrono>
 #include <deque>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
 
+#include <SDL3/SDL_video.h>
+
 #include "custom_boards.h"
 #include "fs_input.h"
+#include "fs_invitation.h"
+#include "fs_list_panel.h"
 #include "fs_mods.h"
 #include "fs_online.h"
 #include "fs_online_listing.h"
 #include "fs_online_match.h"
 #include "fs_online_menu.h"
 #include "fs_online_room.h"
+#include "fs_party_join.h"
 #include "fs_own_screens.h"
 #include "fs_picture_text.h"
 #include "fs_privacy.h"
@@ -42,6 +48,10 @@ float g_wide = 1;    // how much of the window's width the picture has
 FsInput::Pointer g_pointer;
 bool g_click = false;
 std::vector<FsMods::Listed> g_mods;
+bool g_yes = true;            // the answer to every question
+bool g_otherServer = false;
+std::string g_copied;
+const FsGameMenu::Screen* g_invited = nullptr;    // what the main menu goes to
 }
 
 namespace FsGameMenu {
@@ -50,7 +60,8 @@ void BackTo(const Screen& screen) { g_next = &screen; }
 void Back() { g_next = g_screen->parent; }
 void Leave(uint32_t, bool) { g_said = "left"; }
 void Say(std::string text, std::function<void()> then) { g_said = std::move(text); if (then) then(); }
-void Ask(std::string text, std::function<void(bool)> then) { g_said = std::move(text); then(true); }
+void Ask(std::string text, std::function<void(bool)> then) { g_said = std::move(text); then(g_yes); }
+void OpenFromMainMenu(const Screen* screen) { g_invited = screen; }
 void Refresh() {}
 bool Speaks() { return false; }
 std::string Words(const char* english, const char*, const char*) { return english; }
@@ -59,7 +70,7 @@ namespace FsInput {
 Pointer GetPointer() { return g_pointer; }
 bool TakeClick() { return std::exchange(g_click, false); }
 void WheelPresses(uint32_t, uint32_t) {}
-void CopyText(const std::string&) {}
+void CopyText(const std::string& text) { g_copied = text; }
 } // namespace FsInput
 namespace OnlineMatch {
 void Received(uint8_t, const netplay::Bytes&, uint32_t) {}
@@ -73,6 +84,9 @@ namespace FsOnline {
 std::string Server() { return "ws://127.0.0.1:" + std::to_string(g_port); }
 std::string Connect() { return Server(); }
 uint32_t Build() { return 7; }
+bool IsOurs() { return !g_otherServer; }
+bool OnTestServer() { return false; }
+void Choose(Place place, const std::string&) { g_otherServer = place != Place::Ours; }
 netplay::ClientConfig ClientSettings() { return {}; }
 std::string Describe(netplay::ErrorCode error) { return netplay::describe(error); }
 } // namespace FsOnline
@@ -99,6 +113,20 @@ const FsGameMenu::Screen& Question(std::function<void(bool)> then, bool) {
     return screen;
 }
 } // namespace FsPrivacy
+namespace FsModMemory { bool InMatch() { return false; } }
+namespace FsPartyJoin { bool IsOpen() { return false; } }
+namespace FsListPanel {    // a button for each line of each tab
+FsGameMenu::Screen MakeScreen(const List& list, FsGameMenu::Screen like) {
+    like.buttons = [&list] {
+        std::vector<FsGameMenu::Button> all;
+        const size_t tabs = list.tabs ? list.tabs().size() : 1;
+        for (size_t tab = 0; tab < tabs; ++tab)
+            for (const Entry& entry : list.entries(static_cast<int>(tab))) all.push_back({entry.name, "", entry.actions.empty() ? nullptr : entry.actions[0].run});
+        return all;
+    };
+    return like;
+}
+} // namespace FsListPanel
 namespace GameHold { bool Covered() { return false; } }
 namespace FsMods { std::vector<Listed> List() { return g_mods; } }
 namespace CustomBoards { std::vector<Choice> Choices() { return {{100, "Sky\nHarbour", false}}; } }
@@ -109,7 +137,12 @@ const std::vector<std::string>& boardNames() {
 }
 } // namespace matchsetup
 extern "C" ImTextureID aurora_imgui_add_texture(uint32_t, uint32_t, const void*) { return 0; }
+// There is no window here.
+SDL_WindowFlags SDL_GetWindowFlags(SDL_Window*) { return 0; }
+bool SDL_RestoreWindow(SDL_Window*) { return true; }
+bool SDL_RaiseWindow(SDL_Window*) { return true; }
 namespace aurora::window {
+SDL_Window* get_sdl_window() { return nullptr; }
 bool get_picture_area(float& left, float& top, float& width, float& height) noexcept {
     left = (1 - g_wide) / 2; top = 0; width = g_wide; height = 1;
     return true;
@@ -123,12 +156,16 @@ namespace {
 
 struct Peer {    // somebody else's game
     netplay::Client client;
+    int joined = 0;
     netplay::ErrorCode closed = netplay::ErrorCode::None;
     static netplay::ClientConfig config() { netplay::ClientConfig c; c.features = netplay::kFeatureList; return c; }
     Peer() : client(config()) {}
     void poll() {
         client.poll();
-        for (netplay::Event e; client.nextEvent(e);) if (e.type == netplay::Event::Type::Closed) closed = e.error;
+        for (netplay::Event e; client.nextEvent(e);) {
+            if (e.type == netplay::Event::Type::Closed) closed = e.error;
+            if (e.type == netplay::Event::Type::PlayerJoined) ++joined;
+        }
     }
 };
 std::unique_ptr<netplay::Server> g_server;
@@ -381,6 +418,131 @@ void Browse(Runner& runner, const std::string& picture) {
     (void)kRight;
 }
 
+// Links to rooms. The main menu is the only place where one is answered without being in our own screens already.
+void Invite() {
+    // Where the game keeps the number of the open scene: a pointer, and the number in what it points to.
+    static std::array<uint8_t, MemoryInline::kPageSize> page{};
+    constexpr uint32_t kFirst = 0x80800000u, kAt = 0x80817DC4u, kScenes = 0x80810000u;
+    MemoryInline::g_fullReadablePageBias[kFirst >> MemoryInline::kPageShift] = reinterpret_cast<uintptr_t>(page.data()) - kFirst + 1;
+    const auto store = [](uint32_t at, uint32_t value) { for (int i = 0; i < 4; ++i) page[at - kFirst + i] = static_cast<uint8_t>(value >> (24 - 8 * i)); };
+    store(kAt, kScenes);
+    const auto menus = [&](int32_t number) { store(kScenes + 0x2A8u, static_cast<uint32_t>(number)); };
+    const auto step = [] {
+        FsInvitation::EveryFrame();
+        if (g_invited == nullptr) FsInvitation::OnScreen(*g_screen);
+        Frame();
+    };
+    const auto mainMenu = [&] {    // what fs_game_menu.cpp does there
+        FsInvitation::EveryFrame();
+        if (g_invited == nullptr) return false;
+        g_next = g_invited;
+        menus(18);
+        g_said.clear();
+        FsInvitation::EveryFrame();
+        Frame();    // the screen is made, and looked after, before OnScreen is called
+        CHECK(Has("Join") && g_said.empty());
+        step();
+        return true;
+    };
+    const auto link = [](const std::string& room) { return "suit-yourself://join/" + room; };
+    FsPrivacy::g_accepted = false;
+    g_peers.clear();
+    Peer& lena = g_peers.emplace_back();
+    CHECK(lena.client.create(FsOnline::Server(), "Lena", FsOnline::Build()));
+    CHECK(Wait([&] { return !lena.client.roomCode().empty(); }));
+
+    menus(12);
+    CHECK(!mainMenu());
+    FsInvitation::Take(link(lena.client.roomCode()));
+    menus(-1);    // in a match: nothing happens until the main menu
+    CHECK(!mainMenu());
+    menus(12);
+    CHECK(mainMenu());
+    CHECK(g_screen->title() == "You're invited to a room" && Shows("Room") == "Private room");
+    for (const auto& button : g_screen->buttons())    // a stream must not show the code
+        CHECK((button.label + button.help).find(lena.client.roomCode()) == std::string::npos && std::ranges::none_of(button.row.texts, [&](const auto& text) { return text.find(lena.client.roomCode()) != std::string::npos; }));
+    Frames(50);
+    CHECK(OnlineRoom::Where() == OnlineRoom::State::None && lena.joined == 0);    // not before the player says so
+    Choose("Not now");
+    step();
+    CHECK(OnlineRoom::Where() == OnlineRoom::State::None);
+
+    // On another server: asks before it changes. Then the agreement, and then the room.
+    g_screen = &OnlineMenu::Main();
+    FsInvitation::Take(link(lena.client.roomCode()));
+    step();
+    g_otherServer = true; g_yes = false;
+    Choose("Join");
+    CHECK(g_otherServer && g_said.find("Change to ours") != std::string::npos && OnlineRoom::Where() == OnlineRoom::State::None);
+    g_yes = true;
+    Choose("Join");
+    CHECK(!g_otherServer);
+    CHECK(Wait([] { return OnlineRoom::Where() == OnlineRoom::State::Open; }));
+    CHECK(FsPrivacy::g_accepted && On(OnlineMenu::Lobby()) && OnlineRoom::Players()[0] == "Lena");
+
+    // The same link again does nothing. One to another room asks before it leaves this one.
+    g_said.clear();
+    FsInvitation::Take(link(lena.client.roomCode()));
+    step();
+    CHECK(On(OnlineMenu::Lobby()) && g_said.empty());
+    FsInvitation::Take(link("nonsense"));    // no reason to leave the room
+    step();
+    CHECK(OnlineRoom::Where() == OnlineRoom::State::Open && g_said.find("doesn't lead to a room") != std::string::npos);
+    Peer& zoe = Host("Zoe", {"Another one", "", netplay::BoardKind::Undecided, "", 0, 0});
+    netplay::ListedRoom listed;
+    Peer& reader = g_peers.emplace_back();
+    CHECK(reader.client.browse(FsOnline::Server(), FsOnline::Build()));
+    CHECK(Wait([&] { return reader.client.roomList().rooms.size() == 1; }));
+    FsInvitation::Take(link(reader.client.roomList().rooms[0].id));
+    g_yes = false;
+    step();
+    CHECK(OnlineRoom::Where() == OnlineRoom::State::Open && g_said.find("Leave this") != std::string::npos);
+    FsInvitation::Take(link(reader.client.roomList().rooms[0].id));
+    g_yes = true;
+    step();
+    CHECK(OnlineRoom::Where() == OnlineRoom::State::None && Shows("Room") == "Public room");
+    Choose("Join");
+    CHECK(Wait([] { return OnlineRoom::Where() == OnlineRoom::State::Open; }));
+    CHECK(OnlineRoom::Players()[0] == "Zoe");
+    // The room closes, and its link leads nowhere: the player hears why.
+    const std::string gone = reader.client.roomList().rooms[0].id;
+    zoe.client.leave();
+    CHECK(Wait([] { return OnlineRoom::Where() == OnlineRoom::State::None; }));
+    g_said.clear();
+    FsInvitation::Take(link(gone));
+    step();
+    Choose("Join");
+    CHECK(Wait([] { return !g_said.empty(); }));
+    std::printf("a room that is gone: %s\n", g_said.c_str());
+    CHECK(OnlineRoom::Where() == OnlineRoom::State::None);
+
+    // Links that can't be used.
+    for (const auto& [text, answer] : {std::pair<std::string, std::string>{link("nonsense"), "doesn't lead to a room"}, {"suit-yourself://make/ABC", "newer version"}}) {
+        g_screen = &OnlineMenu::Main();
+        g_said.clear();
+        FsInvitation::Take(text);
+        step(); step();
+        CHECK(g_said.find(answer) != std::string::npos);
+    }
+    g_screen = &OnlineMenu::Main();
+    FsInvitation::Take("suit-yourself://");    // only starts the game
+    step();
+    CHECK(On(OnlineMenu::Main()));
+
+    // The host's own link, copied in the lobby.
+    Choose("Make a room");
+    Choose("Open the room");
+    CHECK(Wait([] { return OnlineRoom::Where() == OnlineRoom::State::Open; }));
+    Choose("Code");
+    CHECK(g_copied == "https://suit-yourself.synack.live/join#" + OnlineRoom::Code());
+    g_otherServer = true;    // where a link would lead to the wrong server
+    Choose("Code");
+    CHECK(g_copied == OnlineRoom::Code());
+    g_otherServer = false;
+    Choose("Close the room");
+    g_peers.clear();
+}
+
 void Start() {
     netplay::ServerConfig config;
     config.listEveryMs = 0;
@@ -407,6 +569,10 @@ int main(int argc, char** argv) {
         std::printf("making and changing a room: passed\n");
         Browse(runner, argv[1]);
         std::printf("finding a room: passed\n");
+        Start();
+        g_screen = &OnlineMenu::Main();
+        Invite();
+        std::printf("links to rooms: passed\n");
     } catch (const std::exception& problem) {
         std::printf("FAILED: %s\n", problem.what());
         std::fflush(stdout);

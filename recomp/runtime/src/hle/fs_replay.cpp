@@ -9,6 +9,7 @@
 // menus open again nothing is written, and then the save data in memory is as it was before. That covers a quick save,
 // the end of the player's own quick save, records and unlocks, also after the players took over.
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -31,8 +32,10 @@
 #include "fs_menu.h"
 #include "fs_online_arcade.h"
 #include "fs_online_match.h"
+#include "fs_recording.h"
 #include "fs_replay.h"
 #include "fs_seats.h"
+#include "fs_shared_replay.h"
 #include "fs_trades.h"
 #include "guest_function_imports.h"
 #include "hle_stubs.h"
@@ -44,34 +47,17 @@ namespace Replay {
 namespace {
 
 constexpr uint32_t kRandomState = 0x80814D68u;
-constexpr uint32_t kVolatileFlags = 0x8081727Cu, kMatchSettings = 0x214u, kMatchSettingsSize = 0x250u;
+constexpr uint32_t kVolatileFlags = 0x8081727Cu, kMatchSettings = 0x214u;
 constexpr uint32_t kChat = 0x22E;                   // in the match settings
-constexpr uint32_t kDecisionSize = 0x18u;           // Game::ST_PROGRESS_STREAM_DATA
 constexpr std::size_t kMostListed = 10;
 constexpr uint32_t kLongestPause = 90;              // frames; a player who thought longer is not waited for
 constexpr uint32_t kUsersSave = 0x804AC788u + 0x18u, kUsersSaveSize = 10 * 0xE780u;    // Flag::SaveData: ten users
 constexpr uint32_t kBoardList = 7, kMainMenu = 12;  // the screens' numbers
-constexpr int kModeTurnMenu = 4, kModeOtherMenu = 95, kModeQuickSave = 97;
 constexpr int kModeArcade = 124;                     // a button in an arcade game
 constexpr int kModeMessage = 132;                   // a message that waits for a button, or closes by itself after a while
 constexpr uint32_t kReadingTime = 60;               // frames that a message stays when the recording has no button for it
 constexpr uint32_t kGiveUp = 3600;                  // frames in which the game took no decision
 constexpr uint32_t kArcadePause = 40, kArcadeGiveUp = 1800;    // frames that an arcade game waits for a button
-
-struct Recorded {
-    uint32_t frame;
-    uint8_t data[kDecisionSize];
-    uint32_t random[4];
-};
-struct Recording {
-    uint32_t seed[4];
-    std::vector<uint8_t> settings;
-    std::string setup;              // the match setup it was played by, or nothing
-    std::vector<Recorded> decisions;
-    int tradeOffers = 0;                                  // to the same player per turn; older logs had no limit
-    std::vector<std::pair<std::size_t, int>> conceded;    // after how many decisions, and who
-    std::vector<uint32_t> arcades;                        // the seed of each arcade game; older logs have none
-};
 
 std::mutex g_lock;                  // for g_wanted, which the "Match log" window sets
 std::string g_wanted;               // the log to play in the next match
@@ -80,6 +66,7 @@ Recording g_recording;
 std::atomic<bool> g_playing{false};    // the window reads this one too
 std::size_t g_next = 0;
 uint32_t g_clock = 0, g_taken = 0;  // frames of this match, and the one of the last decision
+uint32_t g_lastBid = 0;             // in an auction of an online match
 bool g_extra = false;               // what was offered last closes a message, and is not part of the recording
 uint32_t g_messageSince = 0;        // when the game first asked about such a message, or 0
 std::size_t g_arcades = 0;          // how many arcade games opened
@@ -99,80 +86,14 @@ void PutBack(uint32_t address, std::vector<uint8_t>& bytes) {
     bytes.clear();
 }
 
-bool Numbers(const std::string& line, const char* name, uint32_t (&out)[4]) {
-    const std::size_t at = line.find(name);
-    if (at == std::string::npos) return false;
-    const char* text = line.c_str() + at + std::strlen(name);
-    for (uint32_t& number : out) {
-        char* end;
-        number = static_cast<uint32_t>(std::strtoull(text, &end, 10));
-        if (end == text) return false;
-        text = end + 1;
-    }
-    return true;
-}
-
-std::vector<uint8_t> Bytes(const std::string& line, const char* name) {
-    std::vector<uint8_t> out;
-    std::size_t at = line.find(name);
-    if (at == std::string::npos) return out;
-    const auto digit = [&](std::size_t i) {
-        const char c = i < line.size() ? line[i] : '"';
-        return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-    };
-    for (at += std::strlen(name); digit(at) >= 0 && digit(at + 1) >= 0; at += 2) out.push_back(static_cast<uint8_t>(digit(at) << 4 | digit(at + 1)));
-    return out;
-}
-
-int Mode(const Recorded& decision) { return decision.data[0] << 8 | decision.data[1]; }
-
-// Whether a log has the start of its match, by its first line. A match that was saved in the very first turn and went on
-// later has none either, and only its settings tell.
-bool FromTheBeginning(const std::string& firstLine) {
-    constexpr std::size_t kResumed = 0x234;    // four bytes of the match settings
-    const std::vector<uint8_t> settings = Bytes(firstLine, "\"settings\":\"");
-    return firstLine.find("\"from_the_beginning\":true") != std::string::npos && settings.size() == kMatchSettingsSize &&
-           std::all_of(settings.begin() + kResumed, settings.begin() + kResumed + 4, [](uint8_t byte) { return byte == 0; });
-}
-
-// Reads the log's .jsonl. Returns what is wrong with it, or nothing.
-std::string Read(const std::filesystem::path& path, Recording& out) {
-    std::ifstream file(path, std::ios::binary);
-    std::string line;
-    if (!std::getline(file, line)) return "it can't be read";
-    if (!FromTheBeginning(line)) return "its log doesn't have the start of the match. It went on from a quick save, or the log was switched on later";
-    out.settings = Bytes(line, "\"settings\":\"");
-    if (!Numbers(line, "\"seed\":[", out.seed)) return "it has no match settings";
-    if (const std::size_t at = line.find("\"trade_offers\":"); at != std::string::npos) out.tradeOffers = std::atoi(line.c_str() + at + std::strlen("\"trade_offers\":"));
-    const std::vector<uint8_t> setup = Bytes(line, "\"match_setup\":\"");
-    out.setup.assign(setup.begin(), setup.end());
-    while (std::getline(file, line)) {
-        if (const std::size_t at = line.find("\"event\":\"concede\",\"player\":"); at != std::string::npos)
-            out.conceded.emplace_back(out.decisions.size(), line[at + std::strlen("\"event\":\"concede\",\"player\":")] - '1');
-        if (const char* const opens = "\"event\":\"arcade_opens\",\"seed\":"; line.find(opens) != std::string::npos)
-            out.arcades.push_back(static_cast<uint32_t>(std::strtoul(line.c_str() + line.find(opens) + std::strlen(opens), nullptr, 10)));
-        if (line.find("\"event\":\"decision\"") == std::string::npos) continue;
-        Recorded next{};
-        const std::vector<uint8_t> data = Bytes(line, "\"data\":\"");
-        if (data.size() != kDecisionSize || !Numbers(line, "\"random\":[", next.random)) break;    // the last line may be cut off
-        std::copy(data.begin(), data.end(), next.data);
-        next.frame = static_cast<uint32_t>(std::strtoul(line.c_str() + std::strlen("{\"frame\":"), nullptr, 10));
-        out.decisions.push_back(next);
-    }
-    // A match that ended in a quick save stops in the turn menu instead, where the players can go on with it.
-    if (!out.decisions.empty() && Mode(out.decisions.back()) == kModeQuickSave) {
-        const auto inMenus = [](int mode) { return mode == kModeQuickSave || mode == kModeOtherMenu || mode == kModeTurnMenu; };
-        while (!out.decisions.empty() && inMenus(Mode(out.decisions.back()))) out.decisions.pop_back();
-    }
-    return out.decisions.empty() ? "nobody decided anything in it" : "";
-}
-
 void SetRandom(const uint32_t (&state)[4]) {
     for (uint32_t i = 0; i < 4; ++i) Memory::Write32(kRandomState + i * 4, state[i]);
 }
 
-void Stop(const char* why) {
+// `over`: the match is taken down too.
+void Stop(const char* why, bool over = false) {
     g_playing = false;
+    if (!over) SharedReplay::HandOver();
     FsTrades::ClearForMatch();
     RT_LOG(RT_TAG_RUNTIME) << "Replay: " << why << " after " << g_next << " of " << g_recording.decisions.size() << " decisions" << std::endl;
 }
@@ -212,6 +133,7 @@ void Offer() {
     if (Memory::Read32(ring + 0xC) != 0) return;
     const Recorded& next = g_recording.decisions[g_next];
     if (Mode(next) == kModeArcade) return;    // Asked hands these over
+    if (const auto end = SharedReplay::AuctionWillEnd(); end && next.frame > *end) return;    // it is for after the auction
     const uint32_t last = g_next == 0 ? 0 : g_recording.decisions[g_next - 1].frame;
     if (g_clock - g_taken < std::min(next.frame - last, kLongestPause)) return;
     Put(next.data);
@@ -235,9 +157,10 @@ void Asked(int mode, int player) {
         g_messageSince = 0;
         return;
     }
-    // Arcade games close some of their messages by themselves too.
+    // Arcade games close some of their messages by themselves too. In an online match there are more such windows.
+    const auto mayBeMissing = [](int mode) { return mode == kModeMessage || mode == kModeArcade || (g_recording.shared && OnlineMatch::IsLoose(mode)); };
     std::size_t next = g_next;
-    while (next < g_recording.decisions.size() && (Mode(g_recording.decisions[next]) == kModeMessage || Mode(g_recording.decisions[next]) == kModeArcade)) ++next;
+    while (next < g_recording.decisions.size() && mayBeMissing(Mode(g_recording.decisions[next]))) ++next;
     if (next != g_next && wanted(next)) {
         g_next = next;
         Memory::Write32(Memory::Read32(g_log + 0x28) + 0xC, 0);
@@ -259,7 +182,8 @@ void Taken() {
         g_extra = false;
         return;
     }
-    SetRandom(g_recording.decisions[g_next].random);
+    if (g_recording.shared) SharedReplay::Taken(Mode(g_recording.decisions[g_next]));
+    else SetRandom(g_recording.decisions[g_next].random);
     ++g_next;
     g_taken = g_clock;
 }
@@ -279,7 +203,7 @@ bool Playable(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
     std::string line;
     if (!std::getline(file, line) || file.eof()) return false;    // still being written, perhaps
-    return known[path] = FromTheBeginning(line);
+    return known[path] = WhyNot(line).empty();
 }
 
 // The matches that can be played again, newest first: their names start with the date.
@@ -310,6 +234,7 @@ void NotPlayed(const std::string& path, const std::string& why) {
 void MatchStarting() {
     g_playing = false;
     g_log = 0;
+    SharedReplay::Clear();
     OnlineArcade::End();    // the last match may have been left in the middle of one
     // Another match right after a replay's results counts again.
     if (g_isReplay) PutBack(kUsersSave, g_ownSave);
@@ -349,13 +274,26 @@ void MatchStarting() {
     for (uint32_t i = 0; i < kMatchSettingsSize; ++i) Memory::Write8(flags + kMatchSettings + i, g_recording.settings[i]);
     SetRandom(g_recording.seed);
     g_next = 0;
-    g_clock = g_taken = g_messageSince = g_arcadeWaits = 0;
+    g_clock = g_taken = g_lastBid = g_messageSince = g_arcadeWaits = 0;
     g_arcades = 0;
     g_extra = false;
     g_playing = true;
+    if (g_recording.shared) SharedReplay::Start(*g_recording.shared, std::to_array(g_recording.seed));
     FsTrades::SetForMatch(g_recording.tradeOffers);
     FsChatter::SetShared(static_cast<matchsetup::Chat>(std::min<uint8_t>(g_recording.settings[kChat], 2)));
     RT_LOG(RT_TAG_RUNTIME) << "Replay: playing " << path << ", " << g_recording.decisions.size() << " decisions" << std::endl;
+}
+
+void BeforeStep() {
+    if (!SharedReplay::BeforeStep()) return;
+    g_lastBid = g_clock;
+    // Long waits are cut short, so an auction can end before all the presses in it were used. They changed nothing.
+    const auto left = [](const Recorded& decision) { return OnlineMatch::IsLoose(Mode(decision)) && decision.frame <= SharedReplay::AuctionEnded(); };
+    const std::size_t next = g_next;
+    while (g_next < g_recording.decisions.size() && left(g_recording.decisions[g_next])) ++g_next;
+    if (g_next == next) return;
+    TakeBack();
+    g_extra = false;
 }
 
 void BeforeFrame(uint32_t progress) {
@@ -363,22 +301,29 @@ void BeforeFrame(uint32_t progress) {
     ++g_clock;
     const uint32_t input = Memory::Read32(progress + 0x2D0u);
     g_log = input == 0 ? 0 : Memory::Read32(input + 0x44u);
-    if (g_clock - g_taken > kGiveUp) {
+    if (g_clock - std::max(g_taken, g_lastBid) > kGiveUp) {
         StopEarly("the match went another way", "The match went another way than the first time.");
         return;
     }
     for (const auto& [decisions, player] : g_recording.conceded)
-        if (g_next == decisions) FsSeats::Concede(player);    // again does nothing
+        if (g_next != decisions) continue;
+        else if (!g_recording.shared) FsSeats::Concede(player);    // again does nothing
+        else if (!FsSeats::Conceded(player)) FsSeats::ConcedeNow(player);    // also for a seat on another computer
     Offer();
 }
 
 void MatchEnding() {
-    if (g_playing) Stop("the match ended");
+    if (g_playing) Stop("the match ended", true);
     g_log = 0;
     g_over = true;
 }
 
 void ArcadeOpens() {
+    if (g_playing && g_recording.shared) {
+        g_arcadeWaits = 0;
+        if (const auto layout = SharedReplay::ArcadeOpens()) return OnlineArcade::Begin(*layout);
+        StopEarly("the log has no layout for an arcade game", "The log ends before this arcade game was over, so it doesn't have how the game was laid out.");
+    }
     uint32_t seed = std::random_device{}() & 0x7FFFFFFFu;    // the log keeps signed numbers
     if (g_playing) {
         if (g_arcades < g_recording.arcades.size()) seed = g_recording.arcades[g_arcades++];
@@ -388,6 +333,18 @@ void ArcadeOpens() {
     const uint8_t bytes[] = {static_cast<uint8_t>(seed >> 24), static_cast<uint8_t>(seed >> 16), static_cast<uint8_t>(seed >> 8), static_cast<uint8_t>(seed)};
     OnlineArcade::Begin(netplay::sha256(bytes, sizeof bytes));
     MatchLog::Event("arcade_opens", {{"seed", static_cast<int>(seed)}});
+}
+
+// A match that went back to an earlier point can have asked the same question twice. Its last answer stays.
+std::optional<FsAudience::Votes> AudienceVotes(uint32_t number) {
+    if (!g_playing) return std::nullopt;
+    auto& all = g_recording.audience;
+    const auto is = [number](const auto& each) { return each.first == number; };
+    const auto found = std::find_if(all.begin(), all.end(), is);
+    if (found == all.end()) return FsAudience::Votes{};
+    const FsAudience::Votes votes = found->second;
+    if (std::count_if(all.begin(), all.end(), is) > 1) all.erase(found);
+    return votes;
 }
 
 bool IsReplay() { return g_isReplay; }
@@ -402,6 +359,7 @@ uint32_t MenuOpens(uint32_t scene) {
     }
     if (const uint32_t flags = Memory::Read32(kVolatileFlags); flags != 0) PutBack(flags + kMatchSettings, g_ownSettings);
     g_isReplay = g_over = false;
+    SharedReplay::Clear();
     return scene;
 }
 
@@ -448,7 +406,7 @@ void DrawSettings() {
         const std::string name = RuntimeConfigFile::PathToUtf8(path), label = RuntimeConfigFile::PathToUtf8(path.stem());
         if (ImGui::RadioButton(label.c_str(), wanted == name)) PlayNext(wanted == name ? "" : name);
     }
-    if (leftOut) ImGui::TextUnformatted("Matches that went on from a quick save are not listed: their logs don't have the start.");
+    if (leftOut) ImGui::TextUnformatted("Some logs are not listed: of matches that went on from a quick save, and of online matches before version 0.3.0.");
     ImGui::TextUnformatted("A replay changes nothing in your save.");
     if (!wanted.empty()) ImGui::TextUnformatted("Now start any Free Play match: it will be this one. Click it again to change your mind.");
 }

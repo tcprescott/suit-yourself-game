@@ -105,7 +105,9 @@ void DrawAbout() {
     ImGui::TextUnformatted("Plays Fortune Street from your own copy of the game.\n"
                            "Not made or endorsed by Nintendo or Square Enix.");
     ImGui::Spacing();
-    ImGui::TextUnformatted("Built on WiiCompiled. Free software under the GNU GPL, version 3.");
+    ImGui::TextUnformatted("Built on WiiCompiled. Suit Yourself's own code and art are free software under the GNU GPL, version 3.\n"
+                           "Parts by others keep their own licenses.\n"
+                           "Fortune Street itself isn't covered by that license and remains under its owners' copyright.");
     ImGui::Spacing();
     ImGui::TextUnformatted("The credits are in the main menu, under Suit Yourself > About.");
 }

@@ -294,7 +294,7 @@ void Editor::Impl::complete(TextEditor::AutoCompleteState& state) {
         words = host_.squareFields;
     } else if (endsWith("game.")) {
         words = host_.matchFields;
-        words.insert(words.end(), {"on", "random", "memory", "pay", "give", "card"});
+        words.insert(words.end(), {"on", "random", "memory", "pay", "give", "card", "ask", "give_card", "team_vote"});
     } else if (endsWith("math.")) {
         words = {"abs", "ceil", "clamp", "floor", "huge", "max", "min", "pi", "round", "sign", "sqrt"};
     } else if (endsWith("string.")) {

@@ -13,19 +13,17 @@ const FsGameMenu::Screen* PlayOnline();
 const FsGameMenu::Screen& Options();
 const FsGameMenu::Screen& Speed();
 const FsGameMenu::Screen& Picture();
-// Boards, texture packs, mods and replays. fs_own_library.cpp has these.
+// Boards, texture packs, mods and replays. fs_own_library.cpp, fs_own_packs.cpp and fs_own_replays.cpp have these.
 const FsGameMenu::Screen& Boards();
 const FsGameMenu::Screen& TexturePacks();
 const FsGameMenu::Screen& Mods();
 const FsGameMenu::Screen& Replays();
 // The player's own Miis. fs_own_miis.cpp has this.
 const FsGameMenu::Screen& Miis();
-// Whether a newer version is out, and the button that leads there. fs_own_updates.cpp has these.
-const FsGameMenu::Screen& Updates();
-FsGameMenu::Button UpdatesButton(const FsGameMenu::Screen& from);    // Back leads to `from`
-// Asks whether to open the page to download it from; `text` says why. `then` comes after that.
+// Asks whether to open the page to download a newer version from; `text` says why. `then` comes after that.
+// fs_own_updates.cpp has this.
 void OfferUpdate(const std::string& text, std::function<void()> then = {});
-// The version, the credits and the license. fs_own_about.cpp has this.
+// The version and updates, reporting a problem, the credits and the license. fs_own_about.cpp has this.
 const FsGameMenu::Screen& About();
 // What "Suit Yourself" under "Other" in a match opens.
 const FsGameMenu::Screen& InMatch();

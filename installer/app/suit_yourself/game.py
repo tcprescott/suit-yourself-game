@@ -39,8 +39,17 @@ def menu_entry(places):
     quoted = re.sub(r'(["`$\\\\])', r"\\\1", program).replace("%", "%%")
     entry = share / "applications/suit-yourself.desktop"
     entry.parent.mkdir(parents=True, exist_ok=True)
-    entry.write_text("[Desktop Entry]\nType=Application\nName=Suit Yourself\nCategories=Game;\nIcon=suit-yourself\n"
-                     f'Exec="{quoted}"\n', "utf-8")
+    written = ("[Desktop Entry]\nType=Application\nName=Suit Yourself\nCategories=Game;\nIcon=suit-yourself\n"
+               f'Exec="{quoted}" --link %u\nMimeType=x-scheme-handler/suit-yourself;\n')
+    if entry.is_file() and entry.read_text("utf-8") == written:
+        return
+    entry.write_text(written, "utf-8")
+    # Most desktops notice the file by themselves. These make sure of it.
+    for command in (["update-desktop-database", "-q", entry.parent], ["xdg-mime", "default", entry.name, "x-scheme-handler/suit-yourself"]):
+        try:
+            subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
 
 # A game that is gone this soon, in seconds, didn't start properly. Nobody closes it that fast.

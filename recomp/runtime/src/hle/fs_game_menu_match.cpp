@@ -193,7 +193,7 @@ void End() {
 
 bool OpensInMatch(uint32_t progress) {
     const auto seat = static_cast<int>(Memory::Read32(progress + kCurrent));
-    return FsSeats::Who(seat) == FsSeats::Plays::Person && !FsParty::PhonePlays(seat);
+    return FsSeats::Who(seat) == FsSeats::Plays::Person && FsParty::PhonesOf(seat) == 0;
 }
 
 void ForgetMatch() { End(); }

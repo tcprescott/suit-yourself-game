@@ -1,5 +1,5 @@
 // The words of a problem report: takes private details out of logs, and puts the parts together. It knows nothing of
-// the game, so recomp/tests/report_text.cpp can try it alone. fs_report.h collects the parts.
+// the game, so recomp/tests/unit/report_text.cpp can try it alone. fs_report.h collects the parts.
 #pragma once
 
 #include <array>
@@ -62,7 +62,9 @@ std::string Shorten(std::string_view text, std::size_t beginning, std::size_t en
 struct Run {
     std::filesystem::path folder;
     long long started = 0;      // seconds since 1970
-    bool crashed = false;
+    bool crashed = false;       // or frozen until somebody closed it
+    bool frozen = false;        // and didn't crash
+    bool own = false;           // has the number of this process
     bool offered = false;       // the player was asked about this crash
 };
 // The folders in Logs, newest first, without that of this process.

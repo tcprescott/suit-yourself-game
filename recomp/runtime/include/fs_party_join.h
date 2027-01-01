@@ -43,6 +43,7 @@ struct Place {
     By by = By::Nobody;
     bool away = false;
     std::string name;
+    int phones = 0;    // a team has more than one
 };
 std::array<Place, 4> Places();
 

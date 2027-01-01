@@ -1,0 +1,352 @@
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -249,7 +249,9 @@
+     if(MKW_PLATFORM_WINDOWS)
+         # A PDB of public symbols next to the executable lets crash logs name host frames in the runtime,
+         # aurora and translated code. Nothing is compiled with -g, so the generated code is unchanged.
+-        target_link_options(${target} PRIVATE "LINKER:--pdb=")
++        # The PDB leaves out the functions of a single file, so the program also gets the table that fs_host_trace.cpp reads.
++        # It is part of the file only, and takes no memory while the game runs.
++        target_link_options(${target} PRIVATE "LINKER:--pdb=,-Xlink=-debug:symtab")
+     endif()
+     if(MKW_PLATFORM_MACOS)
+         target_link_libraries(${target} PRIVATE
+--- a/runtime/include/aurora_events.h
++++ b/runtime/include/aurora_events.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "fs_freeze.h"
+ #include "fs_game_hold.h"
+ #include "fs_menu.h"
+ #include "friend_code_keyboard.h"
+@@ -245,6 +246,7 @@
+ 
+ // Poll Aurora events and update cached window/framebuffer dimensions.
+ inline void UpdateAuroraAndProcessEvents() {
++    FsFreeze::WindowBeat();
+     PerfStats::WaitScope events{PerfStats::WaitSite::Events};
+     ProcessAuroraEvents(aurora_update());
+ }
+--- a/runtime/include/gx_worker.h
++++ b/runtime/include/gx_worker.h
+@@ -91,6 +91,12 @@
+ void Kick();
+ // True when the worker has executed everything recorded; never waits. Recording thread only.
+ bool CaughtUp();
++// How far the worker got, and whether it still has something to do. From any thread.
++struct Progress {
++    uint64_t done;
++    bool busy;
++};
++Progress Look();
+ // Grows whenever anything is recorded. Recording thread only.
+ uint64_t RecordPosition();
+ 
+--- a/runtime/src/hle/gx/gx_worker.cpp
++++ b/runtime/src/hle/gx/gx_worker.cpp
+@@ -484,6 +484,11 @@
+            (g_fifoUsed == 0 && g_tail.load(std::memory_order_acquire) == g_write);
+ }
+ 
++Progress Look() {
++    const uint64_t done = g_tail.load(std::memory_order_acquire);
++    return {done, Active() && g_head.load(std::memory_order_acquire) != done};
++}
++
+ void BeginInline(PerfStats::WaitSite site) {
+     if (detail::t_inlineDepth == 0 && Active() && !detail::t_onWorker) {
+         Sync(site);
+--- a/runtime/src/hle/storage/dvd.cpp
++++ b/runtime/src/hle/storage/dvd.cpp
+@@ -2,6 +2,7 @@
+ #include "hle_stubs.h"
+ #include "custom_boards.h"
+ #include "fs_board_media.h"
++#include "fs_freeze.h"
+ #include "isa/big_endian.h"
+ #include "hle/dvd_contract.h"
+ #include "hle/dvd_stream_cache.h"
+@@ -131,6 +132,7 @@
+ 
+ static bool ReadToGuest(const DVDFileEntry& entry, uint32_t offset, uint32_t length,
+                         uint32_t dest, DvdReadContract::HostReadFailure& failure) {
++    FsFreeze::Loading();    // so the game isn't standing still
+     if (const uint8_t* board = CustomBoards::DiscFile(entry.dvdPath)) {
+         CopyToGuestAsDma(dest, board + offset, length);
+         return true;
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -69,6 +69,7 @@
+ #include "os_exit.h"
+ #include "ppc_runtime.h"
+ #include "aurora_events.h"
++#include "fs_freeze.h"
+ #include "fs_host_trace.h"
+ #include "fs_miis.h"
+ #include "fs_mods.h"
+@@ -618,101 +619,12 @@
+     state.enabled = false;
+ }
+ 
+-// The one host stack walker. Every caller - the CRT report hook, the fatal log
+-// and the stderr crash dump - goes through this, so the log and the console see
+-// exactly the same frames, including the TranslatedFunctionRegistry fallback for
+-// addresses DbgHelp cannot name.
++// Every caller - the CRT report hook, the fatal log and the stderr crash dump - goes through this, so the log and the
++// console see exactly the same frames. `exact`: it stopped right there, and isn't where a call comes back to.
+ #if defined(_WIN32)
+-bool EnsureHostSymbols() {
+-    static std::atomic_bool s_symbolsReady{false};
+-    if (!s_symbolsReady.load(std::memory_order_acquire)) {
+-        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
+-        if (SymInitialize(GetCurrentProcess(), nullptr, TRUE)) {
+-            s_symbolsReady.store(true, std::memory_order_release);
+-        }
+-    }
+-    return s_symbolsReady.load(std::memory_order_acquire);
+-}
+-
+-void AppendHostStackFrame(std::ostringstream& out, unsigned index, DWORD64 addr, bool symbolsReady) {
+-    HANDLE process = GetCurrentProcess();
+-    {
+-        HMODULE module = nullptr;
+-        std::string modulePath = "?";
+-        DWORD64 moduleBase = 0;
+-        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+-                               reinterpret_cast<LPCWSTR>(addr),
+-                               &module) != 0 &&
+-            module != nullptr) {
+-            moduleBase = reinterpret_cast<DWORD64>(module);
+-            std::wstring modulePathBuffer(MAX_PATH, L'\0');
+-            for (;;) {
+-                const DWORD length =
+-                    GetModuleFileNameW(module, modulePathBuffer.data(), static_cast<DWORD>(modulePathBuffer.size()));
+-                if (length == 0) {
+-                    break;
+-                }
+-                if (length < modulePathBuffer.size()) {
+-                    modulePathBuffer.resize(length);
+-                    modulePath = RuntimeConfigFile::PathToUtf8(std::filesystem::path(modulePathBuffer));
+-                    break;
+-                }
+-                // Truncated; retry with a larger buffer up to the extended path limit.
+-                if (modulePathBuffer.size() >= 32768) {
+-                    break;
+-                }
+-                modulePathBuffer.resize(modulePathBuffer.size() * 2);
+-            }
+-        }
+-
+-        const char* symbolName = "?";
+-        std::string translatedFuncName;
+-        uint32_t ppcAddress = 0;
+-        DWORD64 symbolDisp = 0;
+-        std::array<char, sizeof(SYMBOL_INFO) + MAX_SYM_NAME> symbolBuffer{};
+-        auto* symbol = reinterpret_cast<SYMBOL_INFO*>(symbolBuffer.data());
+-        symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+-        symbol->MaxNameLen = MAX_SYM_NAME;
+-        if (symbolsReady && SymFromAddr(process, addr, &symbolDisp, symbol)) {
+-            symbolName = symbol->Name;
+-        } else if (auto info = FindTranslatedFunctionByHostAddress(static_cast<uintptr_t>(addr))) {
+-            // DbgHelp could not name it; the translated-function registry can.
+-            translatedFuncName = info->name;
+-            ppcAddress = info->address;
+-            if (!translatedFuncName.empty()) {
+-                symbolName = translatedFuncName.c_str();
+-                symbolDisp = addr - reinterpret_cast<DWORD64>(info->entryPoint);
+-            }
+-        }
+-
+-        IMAGEHLP_LINE64 line{};
+-        line.SizeOfStruct = sizeof(line);
+-        DWORD lineDisp = 0;
+-        const char* fileName = nullptr;
+-        DWORD lineNumber = 0;
+-        if (symbolsReady && SymGetLineFromAddr64(process, addr, &lineDisp, &line)) {
+-            fileName = line.FileName;
+-            lineNumber = line.LineNumber;
+-        }
+-
+-        out << "  ["
+-            << std::setw(2) << std::setfill('0') << index
+-            << std::setfill(' ') << "] "
+-            << modulePath << "!" << symbolName
+-            << " + 0x" << std::hex << std::uppercase << symbolDisp
+-            << " (0x" << addr;
+-        if (moduleBase != 0) {
+-            out << ", module+0x" << (addr - moduleBase);
+-        }
+-        if (ppcAddress != 0) {
+-            out << ", PPC:0x" << std::setw(8) << std::setfill('0') << ppcAddress << std::setfill(' ');
+-        }
+-        out << std::dec << std::nouppercase;
+-        if (fileName) {
+-            out << ", " << fileName << ":" << lineNumber;
+-        }
+-        out << ")\n";
+-    }
++void AppendHostStackFrame(std::ostringstream& out, unsigned index, DWORD64 addr, bool exact) {
++    out << "  [" << std::setw(2) << std::setfill('0') << index << std::setfill(' ') << "] "
++        << FsHostTrace::Describe(static_cast<std::uintptr_t>(addr), exact) << "\n";
+ }
+ 
+ #if defined(_M_X64) || defined(__x86_64__)
+@@ -720,12 +632,11 @@
+ // handler cannot get past a fault in code without unwind data, such as a call through a NULL
+ // function pointer; there the return address is still on top of the stack.
+ std::string FormatExceptionStackTrace(const CONTEXT& faultContext) {
+-    const bool symbolsReady = EnsureHostSymbols();
+     CONTEXT context = faultContext;
+     std::ostringstream out;
+     out << "[runtime] host stack at the fault (most recent call first):\n";
+     for (unsigned index = 0; index < 64; ++index) {
+-        AppendHostStackFrame(out, index, context.Rip, symbolsReady);
++        AppendHostStackFrame(out, index, context.Rip, index == 0);
+         DWORD64 imageBase = 0;
+         PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &imageBase, nullptr);
+         if (function == nullptr) {
+@@ -768,7 +679,6 @@
+ 
+ std::string FormatHostStackTrace(unsigned framesToSkip) {
+ #if defined(_WIN32)
+-    const bool symbolsReady = EnsureHostSymbols();
+     void* frames[64]{};
+     const USHORT captured = CaptureStackBackTrace(static_cast<DWORD>(framesToSkip),
+                                                   static_cast<DWORD>(std::size(frames)), frames, nullptr);
+@@ -779,7 +689,7 @@
+     }
+     out << "[runtime] host stack trace (most recent call first):\n";
+     for (USHORT i = 0; i < captured; ++i) {
+-        AppendHostStackFrame(out, i, reinterpret_cast<DWORD64>(frames[i]), symbolsReady);
++        AppendHostStackFrame(out, i, reinterpret_cast<DWORD64>(frames[i]), false);
+     }
+     return out.str();
+ #else
+@@ -862,6 +772,19 @@
+ 
+ } // namespace
+ 
++// The same as in the notes about a crash, without copies of the game's memory: the game may go on. The registers and the
++// original game's calls are read while the game can still change them.
++void FsWriteFreezeNote(const char* file, std::string_view what, const std::string& calls) {
++    std::ofstream out(GetRunLogDirectory() / file, std::ios::out | std::ios::trunc);
++    out << "[runtime] the game froze: " << what << "\n" << calls;
++    SystemBridge::DumpCpuState(out, &GetPersistentCpuContext());
++}
++
++void FsRemoveFreezeNote(const char* file) {
++    std::error_code error;
++    std::filesystem::remove(GetRunLogDirectory() / file, error);
++}
++
+ namespace {
+ 
+ void DumpHostStackTrace() {
+@@ -991,12 +914,23 @@
+     out << json;
+ }
+ 
++// The window about a crash waits for the player, who may end the program right there. So the notes come first, and before them this
++// short one, in case they crash too.
++void NoteCrash(std::string_view category, std::string_view details) noexcept {
++    FsFreeze::Stop();
++    try {
++        WriteCrashSummary(category, details);
++    } catch (...) {
++    }
++}
++
+ } // namespace
+ 
+ void ShowRuntimeFatalPopup(std::string_view category, std::string_view details) noexcept {
+     if (g_fatalPopupShown.exchange(true, std::memory_order_acq_rel)) {
+         return;
+     }
++    FsFreeze::Stop();
+ 
+     try {
+         WriteCrashSummary(category, details);
+@@ -1368,7 +1302,7 @@
+     }
+     popupDetails << ".\n\nThe process transcript and crash log contain the full CPU and stack diagnostics.";
+     SteamInputLayout::Release();
+-    ShowRuntimeFatalPopup("a native crash occurred", popupDetails.str());
++    NoteCrash("a native crash occurred", popupDetails.str());
+     std::string faultStack;
+ #if defined(_M_X64) || defined(__x86_64__)
+     if (info->ContextRecord != nullptr) {
+@@ -1382,6 +1316,7 @@
+     std::fflush(stderr);
+ 
+     WriteFatalLogImpl("seh", faultStack);
++    ShowRuntimeFatalPopup("a native crash occurred", popupDetails.str());
+     
+     // CRITICAL: Explicitly flush all output to ensure visibility with PowerShell redirection
+     std::cerr << '\n';
+@@ -1532,21 +1467,24 @@
+     GuestFlat::LogFaultSummary();
+     SteamInputLayout::Release();
+ 
+-    ShowRuntimeFatalPopup("a fatal internal error occurred",
+-                          "The process called abort while running the game or Aurora renderer.\n\n"
+-                          "This usually means an unimplemented function, failed renderer assertion, "
+-                          "or another unrecoverable runtime condition was reached.");
++    constexpr std::string_view kCategory = "a fatal internal error occurred";
++    constexpr std::string_view kDetails = "The process called abort while running the game or Aurora renderer.\n\n"
++                                          "This usually means an unimplemented function, failed renderer assertion, "
++                                          "or another unrecoverable runtime condition was reached.";
+ 
+     // Skip detailed dump if already reported by another handler
+     if (g_fatalErrorReported.load(std::memory_order_acquire)) {
++        ShowRuntimeFatalPopup(kCategory, kDetails);
+         std::fflush(stderr);
+         std::fflush(stdout);
+         std::_Exit(EXIT_FAILURE);
+     }
+ 
++    NoteCrash(kCategory, kDetails);
+     const std::string stack = FormatHostStackTrace(0);
+     std::fputs(stack.c_str(), stderr);
+     WriteFatalLogImpl("sigabrt", stack);
++    ShowRuntimeFatalPopup(kCategory, kDetails);
+ 
+     std::fflush(stderr);
+     std::fflush(stdout);
+@@ -1616,13 +1554,15 @@
+     } else {
+         terminateDetails = "std::terminate() without current exception.";
+     }
+-    ShowRuntimeFatalPopup("an unhandled C++ exception occurred", terminateDetails);
++    const std::string popupDetails = terminateDetails;
++    NoteCrash("an unhandled C++ exception occurred", popupDetails);
+     const std::string hostStackSummary = FormatHostStackTrace(1);
+     if (!hostStackSummary.empty()) {
+         terminateDetails.append("\n");
+         terminateDetails.append(hostStackSummary);
+     }
+     WriteFatalLogImpl("terminate", terminateDetails);
++    ShowRuntimeFatalPopup("an unhandled C++ exception occurred", popupDetails);
+     RT_LOG(RT_TAG_RUNTIME) << "std::terminate() called - program exiting" << std::endl;
+     std::cerr.flush();
+     DumpHostStackTrace();
+@@ -1947,8 +1887,8 @@
+                 << std::dec << std::nouppercase
+                 << " reason=" << ex.reason();
+         SteamInputLayout::Release();
+-        ShowRuntimeFatalPopup("a guest memory access was out of bounds", details.str());
+         WriteFatalLogImpl("access_violation", details.str());
++        ShowRuntimeFatalPopup("a guest memory access was out of bounds", details.str());
+         SetRuntimeExitCodeImpl(1);
+         Fiber::GuestFiberManager::Shutdown();
+         WindowPlacementPersistence::Flush(true);
+@@ -1962,8 +1902,8 @@
+         std::cerr << "Runtime error: " << ex.what() << std::endl;
+         SystemBridge::DumpCpuState(TryGetCpuContext());
+         SteamInputLayout::Release();
+-        ShowRuntimeFatalPopup("a runtime exception occurred", ex.what());
+         WriteFatalLogImpl("exception");
++        ShowRuntimeFatalPopup("a runtime exception occurred", ex.what());
+         SetRuntimeExitCodeImpl(1);
+         Fiber::GuestFiberManager::Shutdown();
+         WindowPlacementPersistence::Flush(true);

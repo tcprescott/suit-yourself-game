@@ -11,6 +11,7 @@
 #include "fs_chatter.h"
 #include "fs_game_hold.h"
 #include "fs_input.h"
+#include "fs_list_panel.h"
 #include "fs_match_log.h"
 #include "fs_menu.h"
 #include "fs_original_options.h"
@@ -136,70 +137,49 @@ std::string ActionLabel(int action) {
     return name;
 }
 
-const Screen& Keys();
-
-const Screen& NewKey() {
-    static const Screen screen{
-        .title = [] { return ActionLabel(g_action); },
-        .buttons = [] {
-            return std::vector<Button>{{Words("Press a key or button", "Appuyez sur une touche", "Pulsa una tecla o un botón"),
-                                        Words("Delete or ten seconds of waiting changes nothing.", "Suppr ou dix secondes d'attente : rien ne change.",
-                                              "Supr o esperar diez segundos: no cambia nada."), {}}};
-        },
-        .parent = &Keys(),
-        .each = [] { if (!FsInput::Capturing()) Back(); },
-        .back = [] {},
-        .icon = kWrench};
-    return screen;
-}
-
-const Screen& Keys() {
-    static const Screen screen{
-        .title = [] { return ActionLabel(g_action); },
-        .buttons = [] {
-            std::vector<Button> buttons{{Words("Add a key or button", "Ajouter une touche", "Añadir una tecla o un botón"),
-                                         Words("If it does something else now, it stops doing that.", "Si elle sert déjà ailleurs, elle change de rôle.",
-                                               "Si ya hace otra cosa, dejará de hacerla."), [] {
-                                             FsInput::Capture(g_action);
-                                             Open(NewKey());
-                                         }}};
-            const auto keys = FsInput::KeysOf(g_action);
-            for (size_t i = 0; i < keys.size(); ++i) {
-                buttons.push_back({keys[i], Words("Press OK to remove it.", "OK pour l'enlever.", "OK para quitarla."), [i, last = keys.size() == 1] {
-                                       if (last) Say(Words("This is the only one left. Add another first.", "C'est la dernière. Ajoutez-en une autre d'abord.",
-                                                           "Es la única que queda. Añade otra antes."));
-                                       else FsInput::RemoveKey(g_action, static_cast<int>(i));
-                                   }});
-            }
-            return buttons;
-        },
-        .parent = &Controls(),
-        .icon = kWrench};
-    return screen;
+std::vector<FsListPanel::Entry> KeyLines() {
+    const bool waiting = FsInput::Capturing();
+    std::vector<FsListPanel::Entry> lines;
+    for (int i = 0; i < FsInput::ActionCount(); ++i) {
+        const auto keys = FsInput::KeysOf(i);
+        FsListPanel::Entry line{.key = FsInput::ActionName(i), .name = ActionLabel(i)};
+        for (const std::string& key : keys) line.under += (line.under.empty() ? "" : ", ") + key;
+        for (size_t key = 0; key < keys.size() && key < 3; ++key) line.mark += (key == 0 ? "" : ", ") + keys[key];
+        if (keys.size() > 3) line.mark += "...";
+        if (waiting && g_action == i) {
+            line.texts = {{"", Words("Press a key or button", "Appuyez sur une touche", "Pulsa una tecla o un botón"), FsListPanel::Tone::Good},
+                          {"", Words("If it does something else now, it stops doing that.", "Si elle sert déjà ailleurs, elle change de rôle.", "Si ya hace otra cosa, dejará de hacerla.")},
+                          {"", Words("Delete or ten seconds of waiting changes nothing.", "Suppr ou dix secondes d'attente : rien ne change.", "Supr o esperar diez segundos: no cambia nada.")}};
+        } else {
+            // The last one has to stay, or nothing does this any more.
+            line.texts.push_back({"", keys.size() == 1 ? Words("To replace its key, add another first. Then you can remove this one.", "Pour changer sa touche, ajoutez-en une autre d'abord, puis enlevez celle-ci.",
+                                                               "Para cambiar su tecla, añade otra antes. Luego puedes quitar esta.")
+                                                       : Words("Choose one of these to remove it.", "Choisissez-en une pour l'enlever.", "Elige una para quitarla.")});
+            line.actions.push_back({Words("Add a key or button", "Ajouter une touche", "Añadir tecla o botón"), [i] {
+                                        g_action = i;
+                                        FsInput::Capture(i);
+                                    }});
+            for (size_t key = 0; key < keys.size() && keys.size() > 1; ++key)
+                line.actions.push_back({keys[key], [i, key] { FsInput::RemoveKey(i, static_cast<int>(key)); }, Words("Remove?", "Enlever ?", "¿Quitar?"), true});
+        }
+        lines.push_back(std::move(line));
+    }
+    return lines;
 }
 
 const Screen& Controls() {
-    static const Screen screen{
-        .title = [] { return Words("Controls", "Commandes", "Controles"); },
-        .buttons = [] {
-            std::vector<Button> buttons;
-            for (int i = 0; i < FsInput::ActionCount(); ++i) {
-                std::string keys;
-                for (const std::string& key : FsInput::KeysOf(i)) keys += (keys.empty() ? "" : ", ") + key;
-                buttons.push_back({ActionLabel(i), keys, [i] {
-                                       g_action = i;
-                                       Open(Keys());
-                                   }});
-            }
-            buttons.push_back({Words("Original keys", "Touches d'origine", "Teclas originales"),
-                               Words("Undoes all your changes.", "Annule tous vos changements.", "Deshace todos tus cambios."), [] {
-                                   Ask(Words("Go back to the original keys?", "Revenir aux touches d'origine ?", "¿Volver a las teclas originales?"),
-                                       [](bool yes) { if (yes) FsInput::UseDefaultKeys(); });
-                               }});
-            return buttons;
+    static const FsListPanel::List list{
+        .entries = [](int) { return KeyLines(); },
+        .below = [] {
+            return std::vector<FsListPanel::Action>{{Words("Original keys", "Touches d'origine", "Teclas originales"), FsInput::UseDefaultKeys,
+                                                     Words("Really undo all your changes?", "Vraiment tout annuler ?", "¿Deshacer todos tus cambios?")}};
         },
-        .parent = &ControlsTab(),
-        .icon = kWrench};
+        .help = [] { return Words("Which keys and buttons do what.", "Quelles touches font quoi.", "Qué hace cada tecla y botón."); },
+        .busy = FsInput::Capturing};
+    static const Screen screen = FsListPanel::MakeScreen(list, {.title = [] { return Words("Keys and buttons", "Touches", "Teclas"); },
+                                                                .parent = &ControlsTab(),
+                                                                .back = [] { if (!FsInput::Capturing()) BackTo(ControlsTab()); },
+                                                                .icon = kWrench});
     return screen;
 }
 

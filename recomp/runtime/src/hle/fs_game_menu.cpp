@@ -20,14 +20,18 @@
 #include <utility>
 
 #include "abi_bridge.h"
+#include "custom_boards.h"
 #include "fs_card_picture.h"
 #include "fs_guest.h"
 #include "fs_match_setup.h"
 #include "fs_input.h"
+#include "fs_invitation.h"
 #include "fs_original_options.h"
 #include "fs_own_screens.h"
 #include "fs_party_join.h"
+#include "fs_prompts.h"
 #include "fs_replay.h"
+#include "fs_statistics_page.h"
 #include "fs_test_play.h"
 #include "guest_function_imports.h"
 #include "hle_stubs.h"
@@ -59,7 +63,7 @@ void CallVirtual(CpuContext* ctx, uint32_t object, uint32_t offset, uint32_t a, 
 // ---- texts ----
 
 constexpr uint32_t kFirstText = 0x30000000u;    // the custom boards have those from 0x40000000
-enum : uint32_t { kTitle, kOtherTitle, kNextTab, kMessage, kRoundLabel, kRoundHelp, kOnlineLabel, kOnlineHelp, kButtons, kTexts = kButtons + 2 * (kMostRows + kMostFeet) };
+enum : uint32_t { kTitle, kOtherTitle, kNextTab, kPreviousTab, kMessage, kRoundLabel, kRoundHelp, kOnlineLabel, kOnlineHelp, kButtons, kTexts = kButtons + 2 * (kMostRows + kMostFeet) };
 std::array<std::string, kTexts> g_texts;
 static_assert(kMostRows + kMostFeet <= 8);
 constexpr uint32_t LabelText(size_t button) { return kButtons + static_cast<uint32_t>(button) * 2; }
@@ -290,9 +294,12 @@ void Run(CpuContext* ctx, uint32_t scene) {
         SetShortCut(ctx, scene, 1);
         Call(ctx, 0x80167D50u, {scene, 1, 0});
         if (g_shown->tabs) {
-            constexpr uint32_t kButtonOne = 8;    // of GameSceneBase::SEQ_INPUT, whose key or button the line shows
+            constexpr uint32_t kButtonOne = 8, kButtonTwo = 9;    // of GameSceneBase::SEQ_INPUT, whose key or button the prompt shows
             g_texts[kNextTab] = Words("Next tab", "Onglet suivant", "Otra pestaña");
             Call(ctx, 0x80167D7Cu, {scene, kButtonOne, kFirstText + kNextTab});    // SetGuide
+            g_texts[kPreviousTab] = Words("Previous tab", "Onglet précédent", "Pestaña anterior");
+            Call(ctx, 0x80167D48u, {scene, 1, kButtonTwo, kFirstText + kPreviousTab});    // SetShortCut, on the right
+            FsPrompts::FitThird(g_texts[kPreviousTab]);
             Call(ctx, 0x80167D3Cu, {scene, 0});    // SetBackTitleEnable: without "With friends", which takes the same button
         }
         Memory::Write32(scene + kStep, 1);
@@ -312,12 +319,16 @@ void Run(CpuContext* ctx, uint32_t scene) {
         if (FsOriginalOptions::Saving(ctx, scene)) return;
         const Destination going = *std::exchange(g_going, std::nullopt);
         g_next = going.screen;
+        if (going.screen == nullptr && going.scene == kFreePlay) Call(ctx, 0x8020CC4Cu, {1});    // SetGameModeType, as the main menu does
         Call(ctx, 0x80167A78u, {scene, going.screen != nullptr ? kSceneNumber : going.scene, going.forward});    // ChangeScene
         return;
     }
     if (g_shown->each && !g_going) g_shown->each();
+    if (!g_going && !Speaks()) FsInvitation::OnScreen(*g_shown);
     if (open != kReady) return;
-    if (Scrolls() && !g_going) {
+    if (Speaks()) {
+        HideBar();
+    } else if (Scrolls() && !g_going) {
         constexpr float kBeside = 197.0f, kMiddle = 249.0f, kHalf = 135.0f;    // the buttons are 46 apart
         ShowBar({kBeside, kMiddle + g_shown->lower - kHalf, kMiddle + g_shown->lower + kHalf}, g_firsts[g_shown], kMostButtons, g_all);
     }
@@ -405,11 +416,12 @@ void Run(CpuContext* ctx, uint32_t scene) {
         if (g_going->screen == g_shown) {
             if (!g_going->forward) g_places[g_shown] = std::max(0, ReadInt(ui + kSelected));
         } else if (g_going->screen != nullptr && g_going->forward) {
-            g_places[g_going->screen] = 0;
+            g_places[g_going->screen] = static_cast<int32_t>(g_going->screen->first);
             g_firsts[g_going->screen] = 0;
         }
         if (g_shown->tabs) {
             Call(ctx, 0x80167D7Cu, {scene, 0xB, 0xFFFFFFFFu});    // SetGuide: none
+            Call(ctx, 0x80167D50u, {scene, 1, 0});
             Call(ctx, 0x80167D3Cu, {scene, 1});
         }
         Call(ctx, 0x8016C648u, {ui});    // OpenCloseBase::Close
@@ -436,6 +448,8 @@ bool g_ours = false;          // ours has the fifth's place
 const Screen* g_chosen = nullptr;    // what the button that was pressed opens, while the main menu closes
 enum class Entry { None, Round, Online } g_cameFrom = Entry::None;    // select it when the main menu opens
 bool g_keys = false;          // the game is reading its buttons
+const Screen* g_uninvited = nullptr;    // see OpenFromMainMenu
+int g_presses = 0;            // frames of OK that it still has
 std::array<uint32_t, kLineSize / 4> g_otherLine{};
 
 void SwapPlace(uint32_t ui) {
@@ -537,6 +551,8 @@ void Ask(std::string text, std::function<void(bool yes)> then) {
 }
 bool Speaks() { return g_waiting || g_toShow; }
 void Refresh() { g_refresh = true; }
+void OpenFromMainMenu(const Screen* screen) { g_uninvited = screen; }
+uint32_t Buttons() { return g_presses > 0 ? (--g_presses, kOk) : 0; }
 
 uint32_t parts::Pressed() { return g_pressed; }
 void NoteButtons(uint32_t held) {
@@ -555,6 +571,7 @@ std::string Words(const char* english, const char* french, const char* spanish) 
 }
 
 const std::string* FindText(uint32_t message) {
+    if (const std::string* text = FsPrompts::FindText(message)) return text;
     return message >= kFirstText && message - kFirstText < g_texts.size() ? &g_texts[message - kFirstText] : nullptr;
 }
 
@@ -586,7 +603,7 @@ extern "C" void FS_LeaveScene(CpuContext* ctx) {
     }
     if (const Screen* screen = std::exchange(g_chosen, nullptr)) {
         g_next = screen;
-        g_places[g_next] = 0;
+        g_places[g_next] = static_cast<int32_t>(g_next->first);
         g_firsts[g_next] = 0;
         g_cameFrom = screen == &FsOwnScreens::OwnMenu() ? Entry::Round : screen == FsOwnScreens::PlayOnline() ? Entry::Online : Entry::None;
         ctx->gpr[4] = kSceneNumber;
@@ -611,6 +628,8 @@ extern "C" void FS_CreateScene(CpuContext* ctx) {
     static const auto next = NextTranslation(0x801E8EDCu);
     const uint32_t number = FsTestPlay::MenuOpens(Replay::MenuOpens(Memory::Read32(ctx->gpr[3] + 0x2A8u)));
     Memory::Write32(ctx->gpr[3] + 0x2A8u, number);
+    if (number == kSceneNumber && g_next == nullptr) g_next = &FsStatisticsPage::Records();    // the game wants its own list
+    CustomBoards::MenuOpens(number);
     g_shown = number == kSceneNumber ? std::exchange(g_next, nullptr) : nullptr;
     g_next = nullptr;
     g_going.reset();
@@ -755,9 +774,24 @@ REGISTER_NATIVE_WRAPPER_AS(0xF018128C, FS_TopMenuOpen, "FS_TopMenuOpen");
 // Game::TopMenuUI::Exec_Active: reads the buttons and calls Select.
 extern "C" void FS_TopMenuExec(CpuContext* ctx) {
     static const auto next = NextTranslation(0x80181934u);
+    const uint32_t ui = ctx->gpr[3];
     g_keys = true;
     (*next)(ctx);
     g_keys = false;
+    static int frames = 0;
+    if (g_uninvited == nullptr || FsOwnScreens::PlayOnline() == nullptr) {
+        frames = 0;
+        return;
+    }
+    // Chosen as a player would, so that everything looks and sounds as always.
+    constexpr int kEvery = 30, kHeld = 3;
+    if (Memory::Read32(ui + kColumn) != kOnlineColumn || Memory::Read32(ui + kRow) != kOnlineRow) {
+        const Stack stack(ctx);
+        Call(ctx, 0x8018167Cu, {ui, kOnlineColumn, kOnlineRow, 1});
+        frames = 0;
+    } else if (++frames % kEvery == kEvery / 2) {
+        g_presses = kHeld;
+    }
 }
 REGISTER_NATIVE_WRAPPER_AS(0xF0181934, FS_TopMenuExec, "FS_TopMenuExec");
 
@@ -787,6 +821,7 @@ extern "C" void FS_TopMenuClose(CpuContext* ctx) {
     const bool online = Memory::Read32(ui + kColumn) == kOnlineColumn && Memory::Read32(ui + kRow) == kOnlineRow;
     const bool options = Memory::Read32(ui + kRow) == kRoundRow && Memory::Read32(ui + kColumn) == kOptionsColumn;
     g_chosen = HasRoundButton(ui) && g_ours && FifthSelected(ui) ? &FsOwnScreens::OwnMenu()
+               : online && g_uninvited != nullptr                   ? std::exchange(g_uninvited, nullptr)
                : online                                             ? FsOwnScreens::PlayOnline()
                : options                                            ? &FsOwnScreens::Options()
                                                                     : nullptr;

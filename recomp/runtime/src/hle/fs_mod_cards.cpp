@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "abi_bridge.h"
+#include "boardfile/check.h"
 #include "fs_guest.h"
 #include "fs_mod_memory.h"
 #include "fs_mod_text.h"
@@ -33,6 +34,10 @@ std::string Text(uint32_t card) {
     const auto* host = FsMods::RunningMods();
     const std::string* text = host && FsModMemory::Playing() ? host->cardText(static_cast<int>(card)) : nullptr;
     return text ? FsModText::Clean("", *text) : std::string();
+}
+
+bool Works(int card) {
+    return Memory::Read32(FsMods::kEasyRules) == 0 || !boardfile::cardNeedsDistricts(card) || !Text(static_cast<uint32_t>(card)).empty();
 }
 
 bool Play(CpuContext* ctx, uint32_t card, int player) {

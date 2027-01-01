@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "fs_audience_vote.h"
+
 struct CpuContext;
 
 namespace FsParty {
@@ -21,18 +23,20 @@ void EveryFrame(CpuContext* ctx);
 bool On();
 // Whether a phone holds controller 0 to 3, and the Wii Remote buttons it presses in this frame.
 bool Holds(int controller);
-// Whether a phone that is there now plays for this player of the match.
-bool PhonePlays(int player);
+// How many phones that are there now play for this player of the match. Two are a team.
+int PhonesOf(int player);
 uint32_t Buttons(int controller);
+// The audience: how many phones are there that have no place, their votes on a question of FsAudience::Now, also when it has
+// just closed, and what the result was, for them to see.
+int Audience();
+FsAudience::Votes CountVotes(uint32_t number);
+void TellAudience(const std::string& chosen, int votes);
 // The controller whose phone is away while the match waits for it, or -1. The keyboard plays for it meanwhile.
 int Orphan();
 
 // A screen of a match waits for its player, who pressed nothing. `ui` is a Game::GameInputUI. True when the phone
 // answered it.
 bool Answer(CpuContext* ctx, uint32_t ui);
-// Before the game works on an amount (Game::UIGameNumber): puts in the one typed on a phone.
-void BeforeNumber(uint32_t screen);
-
 // For the functions that have the game's wrappers, right before the game's own: Game::MenuWindowUI::Open in fs_seats.cpp
 // and SetSelector in fs_saved_matches.cpp. They note what a menu says.
 void MenuOpens(const CpuContext* ctx);
@@ -49,8 +53,8 @@ void Draw();
 void BetweenFrames();    // for its font
 bool ShowsCode();             // during a match; off when one begins
 void ShowCode(bool shows);
-// A line in the match that goes away by itself.
-void ShowLine(const std::string& who, const std::string& what);
+// A line in the match that goes away by itself, in the color of a player (0 to 3).
+void ShowLine(const std::string& who, const std::string& what, int player = -1);
 
 // ---- hle/fs_party_art.cpp ----
 
@@ -68,7 +72,12 @@ struct Room {
     bool match = false;     // a match is being played
     bool shut = false;      // no new phones
     bool arcade = false;    // an arcade game, which fills the screen
-    struct Place { bool taken = false, away = false; std::string name; };
+    struct Place {
+        bool taken = false, away = false;
+        std::string name;                   // the team's, if several people share it
+        int phones = 0;                     // that are there now
+        std::vector<std::string> people;    // everyone's own name
+    };
     std::array<Place, 4> places;
 };
 void OpenRoom();

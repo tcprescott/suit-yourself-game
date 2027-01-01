@@ -21,6 +21,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, in
         return fail(L"Some files of Suit Yourself are missing. Please install it again.");
     /* The new window may come to the front, as if this program had opened it. */
     AllowSetForegroundWindow(process.dwProcessId);
+    /* A link can be for a game that runs already, which may then come to the front too. */
+    if (!wcsncmp(arguments, L"--link ", 7)) AllowSetForegroundWindow(ASFW_ANY);
     DWORD code = 0;
     /* Only --disc is waited for: it is for scripts, which want to know how it went. */
     if (wcsstr(arguments, L"--disc")) {

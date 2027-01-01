@@ -208,7 +208,7 @@ struct Reader : AstVisitor {
         const Kind of = kindOf(e->expr);
         if (of == Kind::Player) noField(e, "A player", offer.playerFields, {"memory"});
         else if (of == Kind::Square) noField(e, "A square", offer.squareFields, {});
-        else if (of == Kind::Game) noField(e, "game", offer.matchFields, {"on", "random", "memory", "pay", "give", "card"});
+        else if (of == Kind::Game) noField(e, "game", offer.matchFields, {"on", "random", "memory", "pay", "give", "card", "ask", "give_card", "team_vote"});
         else if (auto* global = plain(e->expr)->as<AstExprGlobal>(); global && !known.globals.count(global->name.value)) {
             const std::string library = global->name.value, name = library + "." + e->index.value;
             if (name == "math.random" || name == "math.randomseed") hint(e->location, "Mods can't use " + name + ", because online every computer would get other numbers. Use game.random.");
@@ -321,7 +321,7 @@ struct HandlerReader : AstVisitor {
     bool visit(AstStatCompoundAssign* s) override { return written(s->var, s->location), true; }
     bool visit(AstExprCall* call) override {
         const std::string name = calledName(call);
-        if ((name == "game.pay" || name == "game.give") && !handler.event->remembers)
+        if ((name == "game.pay" || name == "game.give" || name == "game.ask" || name == "game.give_card") && !handler.event->remembers)
             reader.hint(call->location, name + " can't be used in " + handler.event->name + ", only in " + onlyIn() + ".");
         if ((name == "table.insert" || name == "table.remove" || name == "table.clear" || name == "table.sort") && call->args.size > 0) written(call->args.data[0], call->location);
         else if (name.compare(0, 5, "math.") != 0 && name.compare(0, 7, "string.") != 0 && name != "game.random" && name != "tostring" && name != "tonumber" && name != "type") acts = true;

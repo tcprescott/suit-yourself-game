@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 
+#include "fs_turn_clock.h"
 #include "fs_turn_limit.h"
 
 namespace OnlineTimer {
@@ -26,12 +27,6 @@ void EveryFrame();
 void Looks(uint32_t input);
 
 // What travels with a decision of this seat, which was made here.
-constexpr uint16_t kNoTime = 0xFFFF;
-struct Stamp {
-    bool up = false;            // the computer decided, because the player's time was up
-    uint16_t left = kNoTime;    // of the turn, in tenths of a second
-    bool extra = false;         // with the extra time, which has been used in this turn
-};
 Stamp For(int seat);
 // A decision from another computer has been used. `asks` is whether it answers a question of the match, rather than only
 // closing a message.

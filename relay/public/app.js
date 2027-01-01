@@ -3,7 +3,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const state = { code: "", seats: [], seat: 0, me: null, ask: null, sent: false, buttons: false, back: 0, choosing: false, over: false, loading: false, setup: null, picking: "", name: "", naming: "", problem: "", ended: false, away: false, custom: [], adding: false, resuming: false, clock: null };
+const state = { code: "", seats: [], seat: 0, me: null, ask: null, sent: false, buttons: false, back: 0, choosing: false, over: false, loading: false, setup: null, picking: "", name: "", naming: "", problem: "", ended: false, away: false, custom: [], adding: false, resuming: false, clock: null, team: null, teaming: false, how: 0, joined: false, poll: null, vote: null, chosen: null, audience: false, random: false, mine: null, votes: null, other: "" };
 let socket = null, tries = 0, timer = 0, droppedAt = 0;
 
 // ---- small helpers ----
@@ -31,6 +31,8 @@ function drawing(paths, size) {
 const arrow = (d) => drawing([["path", { d, fill: "none", stroke: "currentColor", "stroke-width": 3.4, "stroke-linecap": "round", "stroke-linejoin": "round" }]], 34);
 const die = () => drawing([["rect", { x: 1.2, y: 1.2, width: 21.6, height: 21.6, rx: 5, fill: "#fff", stroke: "#17233f", "stroke-width": 1.4 }],
   ...[[7, 7], [17, 7], [7, 17], [17, 17]].map(([cx, cy]) => ["circle", { cx, cy, r: 2.3, fill: "#17233f" }])], 42);
+// Someone can also play in the browser of a computer.
+const computer = matchMedia("(hover: hover) and (pointer: fine)").matches;
 const number = (value) => Number(value).toLocaleString("en-US");
 const button = (label, on, kind = "", options = {}) => make("button", { type: "button", className: "b " + kind, on, ...options }, label);
 
@@ -155,13 +157,14 @@ function wrongWith(name) {
   return name && !new RegExp(`[${LETTERS}]`, "u").test(name) ? "A name needs a letter or a number." : "";
 }
 
-function sit(seat) {
+function sit(seat, team = false) {
   const typed = $("typed");
   state.name = tidy(typed ? typed.value : state.name);
   state.naming = wrongWith(state.name);
   if (state.naming) return draw();
   stored("name", state.name);
-  say({ t: "sit", seat, key, name: state.name, art: allPictures ? 1 : 0 });
+  state.joined = team;
+  say({ t: "sit", seat, key, name: state.name, art: allPictures ? 1 : 0, ...(team ? { team: 1 } : {}) });
   pressed?.classList.add("sent");
 }
 
@@ -187,7 +190,7 @@ function got(n) {
   if (n !== asked) return;
   clearTimeout(slow);
   clearTimeout(lost);
-  status(state.sent ? "The game has your choice" : "");
+  status(state.other ? state.other : state.sent ? state.ask?.first ? "You answered for the team" : "The game has your choice" : state.ask?.by !== undefined && state.suggested ? `${called(state.ask.by)} sees your suggestion` : "");
 }
 function status(text) {
   $("status").textContent = text;
@@ -272,17 +275,34 @@ function heard(message) {
     case "seats":
       state.seats = message.seats;
       state.shut = !!message.shut;
+      state.random = !!message.vote;    // the game puts everyone in a team
       // Back after a break: the game knows this phone by its secret.
       if (state.seat !== 0 || state.back || stored("room") === state.code) say({ t: "sit", seat: state.seat || state.back || Number(stored("seat")) || 1, key, name: state.name, art: allPictures ? 1 : 0 });
       state.seat = 0;
       break;
     case "name":
+      if (state.seat) state.teaming = true;
       state.naming = message.problem === "taken" ? "Someone else has this name. Choose another one." : "The game can’t show this name. Choose another one.";
       break;
+    case "poll":       // a mod asks the people who don't play
+      state.poll = message.text === undefined ? null : message;
+      state.audience = true;
+      if (message.chosen !== undefined) {    // stays for a while, also above the next question
+        state.chosen = message;
+        clearTimeout(shown);
+        shown = setTimeout(() => { state.chosen = null; draw("poll"); }, 12000);
+      }
+      if (state.poll && state.vote?.id === message.id && state.vote.code === state.code) say({ t: "vote", id: message.id, pick: state.vote.pick });    // this phone was away
+      break;
     case "seated":
+      status("");    // of the connection before
       state.naming = "";
+      state.poll = state.chosen = null;
+      state.audience = false;
       state.seat = message.seat;
       state.back = 0;
+      if (state.joined) openTeam();    // the second person is asked how the team decides
+      state.joined = false;
       stored("room", state.code);
       stored("seat", String(message.seat));
       stayAwake();
@@ -290,20 +310,45 @@ function heard(message) {
     case "me": {
       const mine = !!state.me?.mine;
       state.me = message.name === undefined ? null : message;
+      if (!message.lunch) state.returning = false;
       state.choosing = !!message.choosing;
       state.over = !!message.over;
       state.loading = !!message.loading;
-      if (state.me?.mine && !mine) ring();
+      if (state.me?.mine && !mine && !state.me.lunch && !state.me.conceded) ring();
       if (state.me && !state.me.mine && !state.ask) state.buttons = false;    // someone else's turn
       break;
     }
     case "ask":
       state.ask = message;
-      state.sent = false;
+      state.sent = state.suggested = false;
+      state.other = "";
       state.buttons = false;
+      state.mine = state.votes = null;
       status("");
       // A question outside the own turn, such as an auction. In the own turn the sound has been.
-      if (!before && message.kind !== "ok" && !state.me?.mine) ring();
+      if (!before && message.kind !== "ok" && message.by === undefined && !state.me?.mine) ring();
+      break;
+    case "hint":       // the partner would do this
+      if (message.id === state.ask?.id && $("hint")) $("hint").textContent = `${called(message.who)} suggests: ${choiceOf(message)}`;
+      return;
+    case "votes":      // how a vote of the team stands
+      if (message.id !== state.ask?.id || state.sent) return;
+      state.votes = { ...message, since: performance.now() };
+      return showVotes();
+    case "decided":    // somebody else of the team answered, or the team's votes did
+      if (message.id !== state.ask?.id) return;
+      state.sent = true;
+      state.votes = null;
+      for (const each of $("sheet").querySelectorAll("button, input")) each.disabled = true;
+      if (message.votes) {
+        mark("sent", message.pick);
+        if ($("hint")) $("hint").textContent = "The team has voted";
+        return status(state.other = `Your team chose: ${choiceOf(message)}`);
+      }
+      return status(state.other = `${called(message.who)} chose: ${choiceOf(message)}`);    // also if this phone tapped a moment later
+    case "team":       // who shares this seat; nobody when there are no names
+      state.team = message.people || message.count ? message : null;
+      if (!state.team) state.teaming = false;
       break;
     case "setup":
       state.setup = message.at ? message : null;
@@ -323,12 +368,13 @@ function heard(message) {
     case "wait":
       state.ask = null;
       state.sent = false;
+      state.other = "";
       status("");
       break;
     case "gone":    // the seat was taken away, or the page is open twice
       stored("room", "");
       state.ended = true;
-      state.problem = "This phone no longer plays.";
+      state.problem = `This ${computer ? "page" : "phone"} no longer plays.`;
       socket?.close();
       break;
   }
@@ -344,6 +390,25 @@ function showClock() {
   place.textContent = clock.up ? "Time is up" : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
 }
 setInterval(showClock, 250);
+
+// Every button that is a choice knows its number, so that the votes can be shown on it.
+const numbered = (element, i) => { element.dataset.pick = i; return element; };
+function mark(name, index) {
+  for (const each of $("sheet").querySelectorAll("[data-pick]")) each.classList.toggle(name, Number(each.dataset.pick) === index);
+}
+function showVotes() {
+  const { votes, mine, ask } = state, hint = $("hint");
+  if (!ask?.vote || state.sent || !hint) return;
+  for (const each of $("sheet").querySelectorAll("[data-pick]")) {
+    const count = votes?.counts[each.dataset.pick] ?? 0;
+    if (count) each.dataset.votes = count; else delete each.dataset.votes;
+  }
+  mark("voted", mine);
+  const left = votes ? Math.max(0, Math.ceil(votes.left / 10 - (performance.now() - votes.since) / 1000)) : 0;
+  const all = votes ? votes.counts.reduce((sum, count) => sum + count, 0) : 0;
+  hint.textContent = all ? `${all} of ${votes.of} voted, ${left} s left` : "Your team votes";
+}
+setInterval(showVotes, 250);
 
 let awake = null;
 async function stayAwake() {
@@ -398,17 +463,24 @@ function join(event) {
   draw();
 }
 
-const seats = () => state.seats.map((seat) => button(seat.name || `Player ${seat.seat}`, () => sit(seat.seat), "", { disabled: !seat.free }));
+const seats = () => state.seats.map((seat) => {
+  const name = seat.name || `Player ${seat.seat}`;
+  return seat.team ? button(`Team up with ${name}`, () => sit(seat.seat, true)) : button(name, () => sit(seat.seat), "", { disabled: !seat.free });
+});
 
 // Before a name is sent. The policy opens in a new tab, so that this page keeps its place in the game.
 // Whoever runs a relay of their own has their own rules, and our policy isn't true there.
 const privacy = () => location.host !== OURS ? make("p", { className: "privacy" }, "Your name and moves go through this server. Whoever runs it can see them.") : make("p", { className: "privacy" }, "Your name and moves go through our server, which doesn’t record them today. Playing with a phone is for people of 13 and older. ", make("a", { href: "privacy", target: "_blank", rel: "noopener" }, "Privacy policy"));
 
+// A mod has teams vote on everything and puts people in them by chance.
+const anyTeam = () => [make("h2", {}, "Teams vote on every move"), make("p", {}, "You get into a team by chance. Everyone in it votes on what it does."),
+  make("div", { id: "seats", className: "seats" }, button("Join a team", () => sit(1), "main"))];
+
 function joining() {
   if (state.code && state.seats.length === 0) return [make("h2", {}, "Looking for the game")];
   if (state.code) {
-    const free = state.seats.filter((seat) => seat.free);
-    if (!free.length) return [make("h2", {}, state.shut ? "This game takes no new phones" : "All four places are taken")];
+    const free = state.seats.filter((seat) => seat.free || seat.team);
+    if (!free.length) return [make("h2", {}, state.audience ? "You’re in the audience" : state.shut ? "This game takes no new phones" : "All four places are taken"), state.audience ? make("p", {}, "You can vote here when the game asks something.") : null].filter(Boolean);
     const typed = make("input", { id: "typed", className: "typed", value: $("typed")?.value ?? state.name, autocomplete: "nickname", spellcheck: false, enterKeyHint: "done" });
     typed.addEventListener("input", () => {
       state.naming = wrongWith(tidy(typed.value));
@@ -418,8 +490,8 @@ function joining() {
     typed.setAttribute("aria-describedby", "naming");
     typed.setAttribute("aria-invalid", String(!!state.naming));
     return [make("label", { htmlFor: "typed", className: "field" }, "Your name"), typed, make("p", { id: "naming", className: "naming", role: "alert" }, state.naming),
-      make("h2", {}, "Which player are you?"),
-      make("div", { id: "seats", className: "seats" }, ...seats()), offer(), privacy()].filter(Boolean);
+      ...(state.random ? anyTeam() : [make("h2", {}, state.seats.some((seat) => seat.team) ? "How do you want to play?" : "Which player are you?"),
+        make("div", { id: "seats", className: "seats" }, ...seats())]), offer(), privacy()].filter(Boolean);
   }
   const input = make("input", { id: "code", value: "", className: "code", maxLength: 8, placeholder: "ABC234", autocomplete: "off", autocapitalize: "characters", spellcheck: false, enterKeyHint: "go" });
   input.setAttribute("aria-label", "Code");
@@ -429,6 +501,80 @@ function joining() {
   form.addEventListener("submit", join);
   return [make("h2", {}, "Type the code from the big screen"), form, offer(), privacy()].filter(Boolean);
 }
+
+// ---- the audience ----
+
+let shown = 0;
+function vote(pick) {
+  state.vote = { id: state.poll.id, pick, code: state.code };
+  send({ t: "vote", id: state.poll.id, pick });
+  navigator.vibrate?.(15);
+  draw("poll");
+}
+function audience() {
+  const { poll, chosen } = state;
+  const result = chosen ? [make("h2", {}, `The audience chose: ${chosen.chosen}`), make("p", {}, chosen.votes === 1 ? "With one vote" : `With ${number(chosen.votes)} votes`)] : [];
+  if (!poll) return result;
+  const mine = state.vote?.id === poll.id && state.vote.code === state.code ? state.vote.pick : -1;
+  return [...result, make("p", { className: "hint" }, result.length ? "Next question for the audience" : "Question for the audience"), make("h2", {}, poll.text),
+    ...poll.choices.map((choice, i) => {
+      const each = button(choice, () => vote(i), i === mine ? "chosen" : "");
+      each.setAttribute("aria-pressed", String(i === mine));
+      return each;
+    }), make("p", {}, mine < 0 ? "The match goes on meanwhile." : "You can change your vote until the time is up.")];
+}
+
+// ---- two people on one seat ----
+
+const WAYS = [["Take turns", "Your partner can suggest"], ["First tap counts", "Either of you can answer"], ["Captain and helper", "One decides, one suggests"]];
+const called = (name) => name || "Your partner";
+const choiceOf = ({ pick, amount }) => (state.ask.kind === "number" && pick === 0 ? number(amount) : state.ask.choices[pick]?.label ?? "");
+// Whether this phone's answer counts.
+const decides = () => !state.team || state.team.decides === -1 || state.team.decides === state.team.you;
+
+const voting = () => state.team?.how === 3;
+const everybody = () => (state.team.count === 1 ? "only you right now" : `you and ${state.team.count - 1} other${state.team.count === 2 ? "" : "s"}`);
+
+function openTeam() {
+  state.teaming = true;
+  state.how = state.team?.next ?? 0;
+  state.naming = "";
+  state.typedTeam = null;
+  status("");
+}
+// The team's name and how it decides: asked when the second person joins, and both can change it later.
+function teamForm() {
+  const { team } = state;
+  if (!team) return [make("h2", {}, "Joining the team")];
+  const typed = make("input", { id: "team", className: "typed", value: $("team")?.value ?? state.typedTeam ?? team.name, autocomplete: "off", spellcheck: false, enterKeyHint: "done" });
+  typed.addEventListener("input", () => {
+    state.naming = wrongWith(tidy(typed.value));
+    $("naming").textContent = state.naming;
+    typed.setAttribute("aria-invalid", String(!!state.naming));
+  });
+  typed.setAttribute("aria-describedby", "naming");
+  const ways = make("div", { className: "seats", role: "radiogroup", "aria-label": "How do you decide?" }, ...WAYS.map(([title, detail], i) => {
+    const each = make("button", { type: "button", className: `b stop ${i === state.how ? "chosen" : ""}`, role: "radio", on: () => { state.how = i; draw(); } },
+      make("span", {}, make("span", { className: "big" }, title), make("span", { className: "detail" }, detail)));
+    each.setAttribute("aria-checked", String(i === state.how));
+    return each;
+  }));
+  const other = voting() ? -1 : team.people.findIndex((person, i) => i !== team.you);
+  return [make("label", { htmlFor: "team", className: "field" }, "Team name"), typed, make("p", { id: "naming", className: "naming", role: "alert" }, state.naming),
+    ...(voting() ? [make("p", {}, `Everyone in the team votes: ${everybody()}.`)] : [make("h2", {}, "How do you decide?"), ways]),
+    !voting() && state.how === 2 && team.captain === team.you ? button(`Make ${team.people[other].name || "your partner"} captain`, () => send({ t: "captain", person: other })) : null,
+    !voting() && state.how === 2 ? make("p", {}, team.captain === team.you ? "You are the captain." : `${called(team.people[team.captain].name)} is the captain.`) : null,
+    state.me && !voting() ? make("p", {}, "This counts from your team’s next turn.") : null,
+    button("Continue", () => {
+      const name = tidy(typed.value);
+      if ((state.naming = wrongWith(name))) return draw();
+      state.teaming = false;
+      state.typedTeam = name;    // in case the game refuses it
+      send({ t: "team", name, ...(voting() ? {} : { how: state.how }) });
+      draw();
+    }, "main")].filter(Boolean);
+}
+const teamLine = () => (state.team ? make("div", { className: "lines" }, line("Your team", make("span", {}, voting() ? everybody() : WAYS[state.team.next][0]), () => { openTeam(); draw(); }, true)) : null);
 
 const SUITS = [["♠", "Spade"], ["♥", "Heart", "red"], ["♦", "Diamond", "red"], ["♣", "Club"]];
 
@@ -466,7 +612,7 @@ function cards(ask) {
     return element;
   };
   const grid = make("div", { className: "cards" }, ...ask.choices.map((choice, i) => {
-    const card = make("button", { type: "button", disabled: !choice.on, on: () => pick(i) }, choice.label);
+    const card = numbered(make("button", { type: "button", disabled: !choice.on, on: () => pick(i) }, choice.label), i);
     if (choice.on || !choice.detail) return card;
     const who = taker(choice);
     card.setAttribute("aria-label", `${choice.label}, taken by ${who.mine ? "you" : who.name}`);
@@ -500,6 +646,19 @@ function owned(me) {
 
 function pick(index, more = {}) {
   if (!state.ask || state.sent) return;
+  if (state.ask.vote) {    // can be changed until the time is up
+    state.mine = index;
+    send({ t: "pick", id: state.ask.id, pick: index, ...more });
+    navigator.vibrate?.(15);
+    return showVotes();
+  }
+  if (state.ask.by !== undefined) {    // the partner decides, and this is only a suggestion
+    state.suggested = true;
+    send({ t: "pick", id: state.ask.id, pick: index, ...more });
+    for (const each of $("sheet").querySelectorAll(".sent")) each.classList.remove("sent");
+    pressed?.classList.add("sent");
+    return navigator.vibrate?.(15);
+  }
   state.sent = true;
   send({ t: "pick", id: state.ask.id, pick: index, ...more });
   navigator.vibrate?.(15);
@@ -549,23 +708,23 @@ function amount(ask) {
   less.setAttribute("aria-label", "One less");
   more.setAttribute("aria-label", "One more");
   return [make("div", { className: "amount" }, less, input, more), most <= 1000 && most > 1 ? slider : null, make("p", { className: "label" }, `Up to ${number(most)}`),
-    button("OK", () => pick(0, { amount: now() }), "main"), button("Back", () => pick(1))].filter(Boolean);
+    numbered(button("OK", () => pick(0, { amount: now() }), "main"), 0), numbered(button("Back", () => pick(1)), 1)].filter(Boolean);
 }
 
 function question(ask) {
   const words = (ask.text || ask.title).replace(/ Select the amount, then press \S+\.$/, "");
   const title = (text) => (text ? make("h2", {}, text) : null);
-  const plain = (choice, i, kind) => button(choice.detail ? make("span", {}, choice.label) : choice.label, () => pick(i), kind, { disabled: !choice.on });
+  const plain = (choice, i, kind) => numbered(button(choice.detail ? make("span", {}, choice.label) : choice.label, () => pick(i), kind, { disabled: !choice.on }), i);
   const stops = () => ask.choices.map((choice, i) => {
     if (choice.label === "Back" && !choice.detail) return plain(choice, i, "");
     const each = make("button", { type: "button", className: "b stop", disabled: !choice.on, on: () => pick(i) }, choice.art ? picture(choice.art) : null,
       make("span", {}, make("span", { className: "big" }, choice.label), choice.detail ? make("span", { className: "detail" }, choice.detail) : null));
-    return each;
+    return numbered(each, i);
   });
+  const roll = () => numbered(make("button", { type: "button", className: "b main roll", on: () => pick(0) }, picture("dice", die()), make("span", { className: "big" }, "Roll")), 0);
   switch (ask.kind) {
     case "dice":
-      return [make("button", { type: "button", className: "b main roll", on: () => pick(0) }, picture("dice", die()), make("span", { className: "big" }, "Roll")),
-        ...ask.choices.slice(1).map((choice, i) => plain(choice, i + 1, ""))];
+      return [roll(), ...ask.choices.slice(1).map((choice, i) => plain(choice, i + 1, ""))];
     case "walk": return [title(`You rolled ${ask.steps}. Where do you stop?`), ...stops()];
     case "squares": return [title(words || "Choose a square"), ...stops()];
     case "look": return [title("Look at the big screen"), ...controllerFor(ask)];
@@ -581,47 +740,69 @@ function question(ask) {
     default: {
       // The turn's own menu: rolling is what players do nearly every time.
       if (ask.choices[0]?.label === "Roll")
-        return [make("button", { type: "button", className: "b main roll", on: () => pick(0) }, picture("dice", die()), make("span", { className: "big" }, "Roll")),
-          make("div", { className: "two" }, ...ask.choices.slice(1).map((choice, i) => plain(choice, i + 1, "")))];
+        return [roll(), make("div", { className: "two" }, ...ask.choices.slice(1).map((choice, i) => plain(choice, i + 1, "")))];
       return [title(words), ...(ask.choices.some((choice) => choice.detail) ? stops() : ask.choices.map((choice, i) => plain(choice, i, i === 0 && choice.on ? "main" : "")))];
     }
   }
 }
-const controllerFor = (ask) => [...controller().slice(0, 1), button("Done", () => pick(ask.choices.length - 1), "main")];
+// The same question on the phone of somebody who can only suggest an answer.
+function suggestion(ask) {
+  const who = called(ask.by), only = ["pad", "buttons", "look", "ok"].includes(ask.kind);
+  const then = state.team?.after === state.team?.you && state.team?.next !== 2 ? make("p", {}, "You decide next turn") : null;
+  return only ? [make("h2", {}, `${who} is playing`), ask.text ? make("p", {}, ask.text) : null, then]
+    : [make("p", { className: "hint" }, `${who} decides. What would you do?`), ...question(ask), then];
+}
+const controllerFor = (ask) => [...controller().slice(0, 1), numbered(button("Done", () => pick(ask.choices.length - 1), "main"), ask.choices.length - 1)];
 
 const more = () => make("button", { type: "button", className: "link", on: () => { state.buttons = !state.buttons; draw(); } }, state.buttons ? "Hide the buttons" : "Show all buttons");
+
+// Whose turn it is within the team.
+function turnOf() {
+  const { team } = state;
+  if (!team || team.decides < 0) return "Your turn";
+  if (team.how === 2) return team.captain === team.you ? "Captain" : "Helper";
+  return decides() ? "Your turn" : `${called(team.people[team.decides].name)} decides`;
+}
 
 function draw(cause = "") {
   const { me, ask, seat } = state, main = $("main"), sheet = $("sheet");
   // Somebody else took a seat while a name is being typed: the keyboard must stay open.
-  if (cause === "seats" && !seat && document.activeElement?.id === "typed") return $("seats").replaceChildren(...seats());
+  if (cause === "seats" && !seat && document.activeElement?.id === "typed" && state.random === !!$("seats")?.querySelector(".main")) return state.random ? undefined : $("seats").replaceChildren(...seats());
+  const naming = cause === "poll" && document.activeElement?.id === "typed";
   $("name").textContent = seat ? me?.name || state.name || `Player ${seat}` : "Suit Yourself";
-  $("turn").textContent = !seat ? "" : ask || me?.mine ? "Your turn" : me ? `${me.turn}’s turn` : "";
+  $("turn").textContent = !seat ? state.audience && state.code ? "Audience" : "" : ask || me?.mine ? turnOf() : me ? `${me.turn}’s turn` : "";
   $("sound").hidden = !seat;
   const character = seat ? me?.character ?? state.setup?.character ?? -1 : -1;
   if ($("face").dataset.of !== String(character)) $("face").replaceChildren(face(character) ?? "");
   $("face").dataset.of = character;
-  main.className = seat && (me || state.setup?.at === "menus") ? "" : "middle";
+  main.className = seat && (me || state.setup?.at === "menus") ? me && !state.teaming && !state.adding ? "own" : "" : "middle";
   const problem = state.problem ? [make("p", { role: "status" }, state.problem)] : [];
-  if (!(cause === "ask" || cause === "wait") || !seat)
-    main.replaceChildren(...problem, ...(state.ended ? [] : state.adding ? steps() : !seat ? joining() : me ? owned(me) : state.setup ? setup(state.setup) : waiting()),
-      ...[seat && !state.ended && !state.adding && !state.picking ? offer() : null].filter(Boolean));
+  const typing = state.teaming && !state.problem && $("team") && !["", "name", "team"].includes(cause);    // a team's name
+  if (!typing && !naming && (!(cause === "ask" || cause === "wait") || !seat))
+    main.replaceChildren(...problem, ...(state.ended ? [] : state.adding ? steps() : !seat ? joining() : state.teaming ? teamForm() : me ? owned(me) : state.setup ? setup(state.setup) : waiting()),
+      ...(seat && !state.ended && !state.adding && !state.picking && !state.teaming ? [teamLine(), offer()] : []).filter(Boolean));
   // While someone types an amount or scrolls a list, news about the match must not take it away.
-  if ((cause === "me" || cause === "setup" || cause === "seats" || cause === "boards") && seat && ask && !sheet.hidden) return;
+  if ((cause === "me" || cause === "setup" || cause === "seats" || cause === "boards" || cause === "team") && seat && ask && !sheet.hidden) return;
   let inside = [];
-  if (seat && !state.problem) {
+  if (seat && !state.problem && !state.teaming) {
     if (state.buttons) inside = [...controller(), more()];
-    else if (ask) inside = question(ask).filter(Boolean);
-    else if (me) inside = [make("h2", {}, state.clock?.up && state.clock.mine ? "Time is up. The computer finishes your turn." : me.mine ? "Look at the big screen" : `${me.turn} is playing`), me.mine ? more() : null].filter(Boolean);
+    else if (ask?.by !== undefined) inside = suggestion(ask).filter(Boolean);
+    else if (ask) inside = [state.team ? make("p", { id: "hint", className: "hint" }, ask.first ? "The first tap counts" : "") : null, ...question(ask)].filter(Boolean);
+    else if (me?.conceded) inside = [make("h2", {}, "You conceded"), make("p", {}, "The computer plays your place to the end.")];
+    else if (me?.lunch) inside = [make("h2", {}, "The computer plays for you"), state.returning ? make("p", {}, "You’re back when your next choice comes.") : button("I’m back", () => { state.returning = true; send({ t: "back" }); draw(); }, "main")];
+    else if (me) inside = [make("h2", {}, state.clock?.up && state.clock.mine ? "Time is up. The computer finishes your turn." : me.mine ? "Look at the big screen" : `${me.turn} is playing`), me.mine && decides() ? more() : null].filter(Boolean);
     else if (state.setup) inside = setupSheet(state.setup);
     else if (state.loading) inside = [];
     else if (state.over) inside = seat === 1 ? [button("Continue", () => tap("a"), "main"), button("Close the results", () => tap("b")), make("div", { className: "two" }, button("Left", () => tap("left")), button("Right", () => tap("right"))), more()] : [];    // the first controller has these screens
     else if (seat === 1 || state.choosing) inside = controller();
     else inside = [more()];
   }
+  if (!seat && state.code && !state.problem && !state.ended && !state.adding) inside = audience();
   sheet.hidden = inside.length === 0;
+  document.body.classList.toggle("alone", sheet.hidden);
   sheet.replaceChildren(...inside);
   if (cause === "ask") sheet.scrollTop = 0;
+  showVotes();
 }
 
 // ---- setting up a match ----
@@ -646,7 +827,7 @@ const change = (what) => () => { state.picking = what; draw(); $("main").scrollT
 // A line of the form: what it is, and what is chosen. Only the player who sets up the match can change most of them.
 function line(label, value, what, mayChange) {
   const words = [make("span", { className: "what" }, label), make("span", { className: "now" }, value)];
-  return mayChange ? make("button", { type: "button", className: "line", on: change(what) }, ...words) : make("div", { className: "line" }, ...words);
+  return mayChange ? make("button", { type: "button", className: "line", on: typeof what === "string" ? change(what) : what }, ...words) : make("div", { className: "line" }, ...words);
 }
 
 function setup(match) {
@@ -687,7 +868,7 @@ function setup(match) {
       line("Ends early", BROKE[match.broke], "broke", lead)),
     make("section", {}, make("h3", {}, "Players"),
       make("ul", {}, ...match.players.map((player, i) => make("li", { className: "who" }, player.here ? face(player.character) : null, make("span", {}, player.here ? player.name || `Player ${i + 1}` : "Computer player"),
-        make("span", {}, !player.here ? "" : i + 1 === state.seat ? "This phone" : character(player.character))))))];
+        make("span", {}, !player.here ? "" : i + 1 === state.seat ? computer ? "You" : "This phone" : character(player.character))))))];
 }
 
 function start() {
@@ -712,7 +893,7 @@ function waiting() {
   if (state.over) return [make("h2", {}, "The match is over"), make("p", {}, state.seat === 1 ? "The big screen shows the winner." : "The big screen shows the winner. Player 1 continues.")];
   if (state.choosing) return [make("h2", {}, "Choose your character"), make("p", {}, `You are player ${state.seat}. Wait until the big screen shows your turn.`)];
   return state.seat === 1
-    ? [make("h2", {}, "Set up the match on the big screen"), make("p", {}, "Your phone moves through the game’s menus.")]
+    ? [make("h2", {}, "Set up the match on the big screen"), make("p", {}, `${computer ? "The buttons here move" : "Your phone moves"} through the game’s menus.`)]
     : [make("h2", {}, "You’re in"), make("p", {}, "Player 1 sets up the match.")];
 }
 
@@ -735,3 +916,4 @@ if (state.code) {
   connect();
 }
 draw();
+if (computer) $("code")?.focus();    // on a phone this would open the keyboard at once

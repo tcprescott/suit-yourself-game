@@ -1,0 +1,33 @@
+# Runs the tests of our libraries. None of them needs the game. Scripting and the mod editor are in mods.yml.
+name: Libraries
+on:
+  pull_request:
+    paths: &paths ["libs/**", ".github/workflows/libraries.yml"]
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      # Finds new libraries by themselves. Goes on after a failure, so that one run shows all of them.
+      - name: Build each library and run its tests
+        run: |
+          failed=()
+          for folder in libs/*/; do
+            name=$(basename "$folder")
+            case $name in scripting|modeditor) continue ;; esac
+            grep -q add_test "$folder/CMakeLists.txt" || continue
+            echo "::group::$name"
+            build="$RUNNER_TEMP/$name"
+            { cmake -S "$folder" -B "$build" -DCMAKE_BUILD_TYPE=Release && cmake --build "$build" -j 4 \
+              && ctest --test-dir "$build" --output-on-failure --no-tests=error -j 4; } || failed+=("$name")
+            echo "::endgroup::"
+          done
+          if [ ${#failed[@]} != 0 ]; then echo "::error::Failed: ${failed[*]}"; exit 1; fi

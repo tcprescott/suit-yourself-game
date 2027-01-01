@@ -117,14 +117,15 @@ void Update() {
 
 void ChooseIcons(uint32_t map) {
     using namespace FsGuest;
-    constexpr uint8_t kBoomSquare = 0x0D, kEventSquare = 0x2E;    // square types
+    constexpr uint8_t kBoomSquare = 0x0D, kEventSquare = 0x2E, kArrivalSquare = 0x22;    // square types
+    // For an arrival square, where a one-way door leads to, the game draws a place outside its picture and so nothing. Ours is black there.
     const uint32_t pane = Memory::Read32(map + 0x50);            // Game::MiniMapMap::DrawPane
     if (pane == 0) return;
     const uint32_t count = std::min<uint32_t>(Memory::Read32(kPlaceNum), kPlaceCount);
     for (uint32_t i = 0; i < count; ++i) {
         const uint8_t type = Memory::Read8(kPlaces + i * kPlaceSize + kPlaceType);
-        if (type == kBoomSquare || type == kEventSquare)
-            Memory::Write8(pane + 0x108 + i * 0x28, type == kBoomSquare ? FsMapArt::kBoom : FsMapArt::kEvent);
+        if (type == kBoomSquare || type == kEventSquare || type == kArrivalSquare)
+            Memory::Write8(pane + 0x108 + i * 0x28, type == kBoomSquare ? FsMapArt::kBoom : type == kEventSquare ? FsMapArt::kEvent : FsMapArt::kNothing);
     }
 }
 

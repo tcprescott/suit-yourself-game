@@ -11,11 +11,11 @@
 #include <optional>
 #include <vector>
 
+#include "fs_mod_saved.h"
+
 struct CpuContext;
 
 namespace FsModMemory {
-
-constexpr std::size_t kMostNumbers = 382;   // what fits, for all mods together
 
 // Call right before a match is made, once its random numbers are in place, and when it is over.
 void MatchStarting();
@@ -37,11 +37,7 @@ void TurnBegins();
 void Loading();
 void Loaded(std::uint32_t saved);
 bool IsLoading();
-// Whether these bytes of a saved match have something of ours, and where: for each of the three parts, `size` bytes.
-struct Parts {
-    std::size_t first, apart, size, count;
-};
-constexpr Parts kParts{0x124 + 4 * 0x4B0 + 0x3C, 0x4B0, 0x400, 3};
+// Whether these bytes of a saved match have something of ours. Where it is: kParts in fs_mod_saved.h.
 bool HasNumbers(const std::vector<std::uint8_t>& state);
 
 } // namespace FsModMemory

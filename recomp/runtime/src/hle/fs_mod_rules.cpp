@@ -233,7 +233,8 @@ extern "C" void FS_VentureCard(CpuContext* ctx) {
     const int player = PlayerInTurn();
     if (!host || player < 0 || before < 1 || before > 128 || (asked >> panel & 1) != 0) return;
     asked |= 1ull << panel;
-    const int32_t after = host->number("venture_card", player, before, 1, 128);
+    int32_t after = host->number("venture_card", player, before, 1, 128);
+    if (!FsModCards::Works(after)) after = before;
     WriteLog();
     Memory::Write16(cards + panel * 2, static_cast<uint16_t>(after));
     ctx->gpr[3] = static_cast<uint32_t>(after);

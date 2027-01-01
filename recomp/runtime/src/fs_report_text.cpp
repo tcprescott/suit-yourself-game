@@ -533,17 +533,23 @@ std::vector<Run> Runs(const std::filesystem::path& logs, unsigned long self) {
         Run run;
         const char* const stop = name.data() + pid;
         if (const auto [end2, wrong] = std::from_chars(name.data() + under + 1, stop, run.started); wrong != std::errc{} || end2 != stop) continue;
-        if (name.substr(pid + 4) == std::to_string(self)) continue;
+        run.own = name.substr(pid + 4) == std::to_string(self);
         run.folder = it->path();
         std::error_code ignored;
         for (std::filesystem::directory_iterator file(run.folder, ignored), last; !ignored && file != last; file.increment(ignored)) {
             const std::string inside = file->path().filename().string();
-            if (inside.rfind("crash_", 0) == 0) run.crashed = true;
+            if (inside == "crash_freeze.txt") run.frozen = true;    // see fs_freeze.h
+            else if (inside.rfind("crash_", 0) == 0) run.crashed = true;
             if (inside == "report-offered") run.offered = true;
         }
+        // A crash after the freeze tells more.
+        if (run.crashed) run.frozen = false;
+        run.crashed = run.crashed || run.frozen;
         runs.push_back(std::move(run));
     }
     std::sort(runs.begin(), runs.end(), [](const Run& a, const Run& b) { return a.started > b.started; });
+    // Systems use the numbers of programs again, so only the newest with ours is this run.
+    if (const auto own = std::find_if(runs.begin(), runs.end(), [](const Run& run) { return run.own; }); own != runs.end()) runs.erase(own);
     return runs;
 }
 

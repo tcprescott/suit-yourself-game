@@ -160,7 +160,7 @@ std::vector<FsGameMenu::Button> Rows() {
     for (int i = 0; i < kPlaces; ++i) {
         const Place& place = places[static_cast<size_t>(i)];
         const std::string value = place.by == By::Nobody ? HowToJoin(phones)
-                                : place.by == By::Phone  ? place.name + (place.away ? Words(" (away)", " (absent)", " (ausente)") : "")
+                                : place.by == By::Phone  ? place.name + (place.away ? Words(" (away)", " (absent)", " (ausente)") : place.phones > 1 ? Words(", a team", ", en équipe", ", en equipo") : "")
                                 : place.by == By::Pad    ? Words("Controller", "Manette", "Mando")
                                                          : Words("Keyboard", "Clavier", "Teclado");
         Button row = Info(Words("Player ", "Joueur ", "Jugador ") + std::to_string(i + 1),
@@ -370,7 +370,7 @@ std::array<Place, 4> Places() {
     const FsParty::Room room = FsParty::Look();
     for (size_t i = 0; i < places.size(); ++i) {
         const bool phone = room.places[i].taken;
-        places[i] = {phone ? By::Phone : g_places[i].by, phone && room.places[i].away, room.places[i].name};
+        places[i] = {phone ? By::Phone : g_places[i].by, phone && room.places[i].away, room.places[i].name, room.places[i].phones};
     }
     return places;
 }

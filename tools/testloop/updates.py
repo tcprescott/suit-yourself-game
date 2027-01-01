@@ -86,21 +86,22 @@ class Hands:
         now = eyes.read(self.game.folder + "/state") or {}
         return [(w[0], *p) for w, p in zip(now.get("texts", []), now.get("places", []))]
 
-    def see(self, text, seconds=30):
+    def see(self, text, seconds=30, whole=False):
         end = time.time() + seconds
         while time.time() < end:
             for words, x, y in self.texts():
-                if text.lower() in words.lower().replace("\n", " ") and (text != "No" or words == "No"): return words, x, y
+                if text.lower() in words.lower().replace("\n", " ") and (words == text or not (whole or text == "No")): return words, x, y
             time.sleep(0.2)
         raise Failure("menu", 'no "%s" on the screen, but %s' % (text, [t[0] for t in self.texts()]))
 
     def do(self, *commands):
         with open(self.game.folder + "/input", "a") as f: f.write("\n".join(commands) + "\n")
 
-    def click(self, text):
-        self.see(text)
+    def click(self, text, whole=False):
+        """`whole`: the words are just these, when a title has them too."""
+        self.see(text, whole=whole)
         time.sleep(1)    # until it stands still
-        _, x, y = self.see(text)
+        _, x, y = self.see(text, whole=whole)
         self.do(*hands.click(x, y))
         time.sleep(1.5)
 
@@ -224,25 +225,22 @@ def menus(o):
         me.see("Tournament")
         game.shot(run + "/menu.png")
         me.click("Help and about (new version)")
-        me.click("Version 0.1.9 is out")
-        me.see("Get version 0.1.9")
+        me.see("Version 0.1.9 is out")
         game.shot(run + "/updates.png")
-        me.click("Get version 0.1.9")
-        me.see("Close the game before")
+        me.click("Open the download page")
+        me.see("Its page is open")
         game.shot(run + "/opened.png")
         with open(run + "/bin/opened") as f: opened = f.read().split()
         check("the browser got the page of that version: %s" % opened, opened == ["https://github.com/tcprescott/suit-yourself-game/releases/tag/v0.1.9"])
-        me.key("Return")
 
         GitHub.version = "0.1.8"
-        me.click("Look now"); me.see("That is the newest one"); me.key("Return")
+        me.click("Look now"); me.see("That is the newest one")
         GitHub.version = ""
-        me.click("Look now"); me.see("No version has been released"); game.shot(run + "/problem.png"); me.key("Return")
+        me.click("Look now"); me.see("No version has been released"); game.shot(run + "/problem.png")
         GitHub.version = "0.2.0"
-        me.click("Look now"); me.see("Version 0.2.0 is out"); game.shot(run + "/question.png")
-        me.click("No"); me.see("Get version 0.2.0")
+        me.click("Look now"); me.see("Version 0.2.0 is out"); game.shot(run + "/newer.png")
         check("no other page was opened", len(open(run + "/bin/opened").read().split()) == 1)
-        me.click("Look once a day"); me.see("Look once a day: off")
+        me.click("Don't look by itself"); me.see("Look once a day: off")
         check("the switch is saved", "look = false" in open(settings).read())
         for key in ("F10", "H", "U"): me.key(key)
         time.sleep(3); game.shot(run + "/window.png")

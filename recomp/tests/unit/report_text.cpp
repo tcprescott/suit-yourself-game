@@ -1,5 +1,6 @@
-// clang++ -std=c++20 -I recomp/runtime/include recomp/tests/report_text.cpp recomp/runtime/src/fs_report_text.cpp -o /tmp/report_text && /tmp/report_text
-// With a console.log and a match log (without its ending) as arguments, it prints what a report would have of them.
+// Takes the private parts out of a problem report. With a console.log and a match log (without its ending) as
+// arguments, it prints what a report would have of them: "unit.sh --keep FOLDER report_text" leaves the program in FOLDER.
+// With: recomp/runtime/src/fs_report_text.cpp
 #include "fs_report_text.h"
 
 #include <cstdio>
@@ -118,6 +119,14 @@ void rest() {
     std::ofstream(logs / "base_200_pid9" / "report-offered") << "";
     const auto runs = Runs(logs, 8);
     CHECK(runs.size() == 3 && runs[0].started == 200 && runs[0].crashed && runs[0].offered && runs[1].started == 100 && !runs[1].crashed && runs[2].started == 50);
+    std::filesystem::create_directories(logs / "base_350_pid10");
+    std::ofstream(logs / "base_350_pid10" / "crash_freeze.txt") << "";
+    CHECK(Runs(logs, 8)[0].frozen && Runs(logs, 8)[0].crashed);
+    std::ofstream(logs / "base_350_pid10" / "crash_seh.txt") << "";
+    CHECK(!Runs(logs, 8)[0].frozen && Runs(logs, 8)[0].crashed);
+    // The system gave this process a number that an earlier run had.
+    std::filesystem::create_directories(logs / "base_400_pid10");
+    CHECK(Runs(logs, 10).size() == 5 && Runs(logs, 10)[0].started == 350 && Runs(logs, 10)[0].crashed);
     CHECK(Runs(logs / "none", 1).empty());
     std::filesystem::remove_all(logs);
     CHECK(IsGameName("Yoshi") && IsGameName("Player 2") && !IsGameName("Player X") && !IsGameName("yoshi1"));

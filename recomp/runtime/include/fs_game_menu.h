@@ -70,6 +70,7 @@ struct Screen {
     // others are at its lower edge, up to kMostFeet. There are no pages.
     bool panel = false;
     size_t slots = 0;                                // rows to leave room for, so that others can come without moving the first
+    size_t first = 0;                                // the button that is selected when it opens; on a panel, kMostRows is the first one below the rows
     float aside = 0;                                 // how much of the panel's left stays free for a drawing, of its 548
     // Tabs on top of the panel, for panels that belong together: each is a screen, whose title is the name of its tab.
     // They all have the same function here, and the same parent. The bar shows `heading` then.
@@ -103,7 +104,9 @@ void Open(const Screen& screen);
 void Back();
 void BackTo(const Screen& screen);    // for `back`, when a screen can be opened from more than one
 // Goes to one of the game's own screens, such as kMainMenu. The numbers are Game::GameSequence::SEQUENCE_SCENE.
-constexpr uint32_t kRules = 4, kOptions = 5, kFreePlay = 7, kMainMenu = 12, kCollection = 16;
+// kFreePlay is its first screen, how many people play. Don't go straight to a later one, such as the board list (7): they
+// count the players that the earlier ones chose, and the way back from there puts Mario in the place of the player's Mii.
+constexpr uint32_t kRules = 4, kOptions = 5, kMainMenu = 12, kCollection = 16, kFreePlay = 30;
 void Leave(uint32_t scene, bool forward);
 // Shows `text` in the game's message window, and then calls `then`.
 void Say(std::string text, std::function<void()> then = {});
@@ -111,6 +114,10 @@ void Say(std::string text, std::function<void()> then = {});
 void Ask(std::string text, std::function<void(bool yes)> then);
 // Whether one of these is open or about to.
 bool Speaks();
+// For a screen that comes by itself. While one is set, the main menu goes to it as soon as it is open, by its button
+// "Play Online". Call it in every frame; nullptr takes the wish back.
+void OpenFromMainMenu(const Screen* screen);
+uint32_t Buttons();    // what this presses there, for FS_KeyManagerUpdate
 // Asks for the buttons again, for when something changed by itself.
 void Refresh();
 
@@ -152,6 +159,8 @@ struct Part {
     uint32_t bar = 0;    // of a slider: the nw4r::lyt::Pane that is as wide as all of it
 };
 std::vector<Part> PanelParts(uint32_t ui);
+// The mouse is over this tab, or over none with -1. Call it in every frame. Nothing opens before a click.
+void PointAtTab(CpuContext* ctx, uint32_t ui, int tab);
 // A click on one. `along` is how far along the bar the mouse is, from 0 to 1.
 void ClickPart(const Part& part, float along);
 

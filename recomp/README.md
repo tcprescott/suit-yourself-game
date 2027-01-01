@@ -68,6 +68,8 @@ Several changes are usually under way at once. These keep them out of each other
   same lines as another numbered patch, give it a higher number than that one. The unnumbered patches come first.
 - Put new code in files of its own, and add only the call to a file that others also change. Keep `#include` lines in
   alphabetical order rather than adding them at the end.
+- Rules that don't need the game's memory go in a file without it, with a test in `tests/unit`. `tests/unit.sh` finds and
+  runs them all, here and on GitHub, and so do the tests of each library in `libs`.
 - `apply_patches.sh` also runs on GitHub for each pull request, because two patches can break each other without a merge
   conflict.
 

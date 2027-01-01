@@ -72,7 +72,7 @@ def extract(places, run, path, progress):
         nonlocal done
         if text.startswith("Extracting"):
             done += 1
-            progress(min(done / FILES_ON_DISC, 1))
+            progress(min(done / FILES_ON_DISC, 1), count=f"{done:,} files")
 
     code, lines = run([places.program("nodtool"), "--no-color", "extract", "--validate", path, new], line=line)
     if code:

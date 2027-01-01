@@ -34,6 +34,21 @@ using Arguments = std::vector<Argument>;
 using Field = std::variant<std::monostate, double, std::string, bool, Player, Square, std::vector<double>,
                            std::vector<Player>, std::vector<Square>>;
 
+// What a mod asks the audience: people with a phone who don't play. See recomp/docs/modding/audience.md.
+struct Question {
+    std::string name;    // by which the mod knows the answer
+    std::string text;
+    std::vector<std::variant<std::string, Player>> choices;
+    int turns = 0;       // how many turns there are to vote; 0: until the turn comes round to the same player
+};
+
+// A mod has teams with phones vote on each decision. See recomp/docs/chaos-vote.md.
+struct TeamVote {
+    int teams = 2;       // people who join are spread over this many
+    int seconds = 10;    // that the others have after a team's first vote
+    bool operator==(const TeamVote& other) const { return teams == other.teams && seconds == other.seconds; }
+};
+
 // The only way a script can see the game.
 class GameView {
   public:
@@ -56,11 +71,19 @@ class GameView {
     // Adds to a player's cash, or takes from it. The host has made sure that they have it, with playerField("cash").
     // Returns false where cash can't be moved.
     virtual bool addCash(int, std::int32_t) { return false; }
+    // Asks the audience. False when another question is open already, or there is no room to keep this one.
+    virtual bool ask(const Question&) { return false; }
+    // Has a player get a venture card where they stop next. False when they are out, or wait for another one already.
+    virtual bool giveCard(int, int) { return false; }
 };
 
 constexpr int kVentureCards = 128;              // numbered from 1
 constexpr std::int32_t kMostCash = 999999;      // that a player can have
 constexpr std::size_t kLongestCard = 200;       // bytes of a card's words
+// Of a question to the audience; the texts in bytes.
+constexpr std::size_t kLongestQuestionName = 24, kLongestQuestion = 100, kLongestChoice = 32, kMostChoices = 4;
+constexpr int kMostVotingTurns = 40;
+constexpr int kMostTeams = 4, kLeastVoteSeconds = 3, kMostVoteSeconds = 60;    // of a TeamVote
 
 // What one mod changed about a number, for screens that show how it adds up.
 struct Change {
@@ -128,6 +151,9 @@ class Host {
     // Plays the card as that mod made it. Every PC in an online match has to do it exactly once. Returns false if no
     // mod made the card.
     bool playCard(int card, int player);
+
+    // Whether teams vote now, and how. If several mods say so, the last one counts.
+    std::optional<TeamVote> teamVote() const;
 
     // Whether any mod that is still on handles the event. Saves working out the arguments.
     bool handles(const std::string& event) const;

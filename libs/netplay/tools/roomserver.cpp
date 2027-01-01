@@ -80,6 +80,7 @@ int main(int argc, char** argv) {
     config.port = netplay::kDefaultPort;
     config.roomsPerMinute = 10;  // The same as on the relay.
     config.joinsPerMinute = 40;
+    config.crowdJoinsPerMinute = 900;  // All phones of a party come back at once, perhaps more than once.
     config.returnsPerMinute = 240;  // A game tries about 15 times a minute.
     config.listedPerNetwork = 2;
     config.readersPerNetwork = 8;
@@ -114,10 +115,10 @@ int main(int argc, char** argv) {
         } else return usage();
     }
     config.maxRooms = rooms;
-    config.maxConnections = rooms * (netplay::kMaxPlayers + netplay::kMaxPhones);
+    config.maxConnections = rooms * (netplay::kMaxPlayers + netplay::kFewPhones);  // Few rooms have a crowd.
     if (unlimited) {
-        config.roomsPerMinute = config.joinsPerMinute = config.returnsPerMinute = config.listedPerNetwork = config.readersPerNetwork = 0;
-        config.maxConnectionsPerNetwork = config.maxConnections;
+        config.roomsPerMinute = config.joinsPerMinute = config.crowdJoinsPerMinute = config.returnsPerMinute = config.listedPerNetwork = config.readersPerNetwork = 0;
+        config.maxConnectionsPerNetwork = config.maxCrowdPerNetwork = config.maxConnections;
     }
 #ifndef _WIN32
     // One file each, and most systems start with 1024.

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""lists.py BUILD [--work DIR]: tries the lists of our menus that are longer than what fits. BUILD is a folder that
-build.sh printed.
+"""lists.py BUILD [--work DIR]: tries a list with details that is longer than what fits. BUILD is a folder that build.sh
+printed.
 
-It scrolls the list of keys with the keyboard, the wheel and the bar beside it, and checks that every line can be reached,
-that it goes round at both ends, and that Back keeps its place. It also looks for a "More" button in the menus that had one,
+It scrolls the list of keys with the keyboard, the wheel and the bar beside it, and checks that every line can be reached. It also looks for a "More" button in the menus that had one,
 and opens the online settings. Pictures are in the run's folder, which it prints; look at them for the look itself."""
 import argparse
 import os
@@ -14,8 +13,8 @@ from play import MAIN_MENU, Failure
 from updates import check, hands, set_up, title
 
 KEYS = ["Up", "Down", "Left", "Right", "OK, roll the die", "Back", "Next shop", "Previous shop", "View board, take off", "Rules, stock info",
-        "With friends, play alone", "Original keys"]
-FIT = 6
+        "With friends, play alone", "Code for phones"]
+FIT = 7
 
 
 def lists(o):
@@ -27,7 +26,7 @@ def lists(o):
 
     def shown():
         """The first line that shows. The button prompt "Back" is on the screen too, so only whole runs of the list count."""
-        words = [w for w, x, y in sorted(me.texts(), key=lambda t: t[2]) if 0.3 < x < 0.7 and w in KEYS]
+        words = [w for w, x, y in sorted(me.texts(), key=lambda t: t[2]) if x < 0.5 and w in KEYS]
         for first in range(len(KEYS) - FIT + 1):
             if words[:FIT] == KEYS[first:first + FIT]: return first
         return words
@@ -38,10 +37,13 @@ def lists(o):
         check("%s: the list begins with line %s, and it is %s" % (what, first, shown()), shown() == first)
 
     def to_main_menu():
-        end = time.time() + 30
-        while game.scene() != MAIN_MENU:
-            if time.time() > end: raise Failure("menu", "the main menu doesn't come back")
-            time.sleep(0.3)
+        """Escape during a slide gets lost, so it is pressed again when nothing comes of it."""
+        for _ in range(3):
+            me.key("Escape")
+            end = time.time() + 10
+            while game.scene() != MAIN_MENU and time.time() < end: time.sleep(0.3)
+            if game.scene() == MAIN_MENU: break
+        else: raise Failure("menu", "the main menu doesn't come back")
         time.sleep(3)
 
     def no_more(where):
@@ -54,12 +56,12 @@ def lists(o):
         me.see("Help and about"); no_more("Suit Yourself"); shot("suit-yourself")
         me.click("Help and about"); me.see("Report a problem"); no_more("Help and about"); shot("help")
         me.back_to("Tournament")
-        me.key("Escape"); to_main_menu()
+        to_main_menu()
 
         me.click("Play Online"); me.see("Online settings"); no_more("Play Online"); shot("play-online")
         me.click("Online settings"); me.see("Server"); shot("online-settings")
         me.back_to("Watch a match")
-        me.key("Escape"); to_main_menu()
+        to_main_menu()
 
         me.do(*hands.click(*o.wrench)); me.see("Full screen")
         me.click("Controls"); me.see("Choose"); me.click("Choose"); time.sleep(2)
@@ -70,22 +72,17 @@ def lists(o):
         for line in range(1, len(KEYS) - FIT + 1):
             me.key("Down"); has("down once more", line)
         shot("bottom")
-        me.key("Down"); has("down at the end", 0)
-        me.key("Up"); has("up at the start", len(KEYS) - FIT)
-        me.key("Up"); me.key("Return"); me.see("Add a key"); time.sleep(1.5); me.key("Escape"); time.sleep(2)
-        has("after Back", len(KEYS) - FIT)
-        me.key("Left"); has("left", 0)
-        me.key("Right"); has("right", len(KEYS) - FIT)
-        me.key("Left"); has("left again", 0)
-        me.do(*hands.move(0.5, 0.5))
-        for _ in range(FIT + 1): me.do("wheel -1", "wait 6")
-        time.sleep(2); check("the wheel moves the list: it begins with line %s" % shown(), shown() in range(1, len(KEYS)))
-        # The bar is 197 of 480ths of the height beside the middle, and goes from 114 to 384.
-        x = 0.5 + 197 / 480 * o.high / o.wide
-        for _ in range(3): me.key("Left")
+        me.key("Down"); me.see("Original keys"); has("down to the button below", len(KEYS) - FIT)
+        me.key("Up"); me.key("Return"); me.see("Add a key"); time.sleep(1); me.key("Left"); has("after the buttons beside it", len(KEYS) - FIT)
+        for _ in range(len(KEYS)): me.key("Up")
         has("back at the start", 0)
-        me.do(*hands.drag(x, 150 / 480, x, 380 / 480)); has("dragging the bar down", len(KEYS) - FIT); shot("dragged")
-        me.do(*hands.drag(x, 350 / 480, x, 120 / 480)); has("dragging it up", 0)
+        me.do(*hands.move(0.4, 0.5))
+        for _ in range(FIT + 1): me.do("wheel -1", "wait 6")
+        has("the wheel", len(KEYS) - FIT)
+        # The bar is 58 of 480ths of the height beside the middle, and goes from 126 to 319.
+        x = 0.5 + 58.5 / 480 * o.high / o.wide
+        me.do(*hands.drag(x, 310 / 480, x, 128 / 480, 6)); has("dragging the bar up", 0)
+        me.do(*hands.drag(x, 130 / 480, x, 317 / 480, 6)); has("dragging it down", len(KEYS) - FIT); shot("dragged")
         check("the game still runs", game.alive())
     except Failure as failure:
         game.shot(run + "/failure.png")

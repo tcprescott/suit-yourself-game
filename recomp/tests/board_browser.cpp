@@ -245,8 +245,7 @@ void OverTheGameList(const std::function<void(const std::string&)>& draw) {
     Frames(3);
     Frame(kDown); CHECK(g_reached == kDown);    // the game's list still works
     Frame();
-    draw("prompt");
-    Click(160, 425);
+    Press(kFind);
     CHECK(FsBoardBrowser::CoversGameList());
     Frames(3);
     Frame(kDown); CHECK(g_reached == 0);

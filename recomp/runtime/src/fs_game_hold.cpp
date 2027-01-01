@@ -1,6 +1,7 @@
 #include "fs_game_hold.h"
 
 #include "board_editor.h"
+#include "fs_freeze.h"
 #include "fs_game_menu.h"
 #include "fs_input.h"
 #include "fs_match_lines.h"
@@ -51,6 +52,7 @@ void PauseUntilPress() {
 }
 
 bool Hold() {
+    FsFreeze::Beat();
     if (detail::g_held && OnlineMatch::Playing()) OnlineRoom::EveryFrame();    // the game doesn't do it now
     detail::g_held = Paused() || Covered();
     if (Covered()) FsMiiFace::WhileHeld();

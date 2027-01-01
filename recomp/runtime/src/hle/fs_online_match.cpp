@@ -22,10 +22,12 @@
 #include <utility>
 #include <vector>
 
+#include "fs_audience.h"
 #include "fs_chatter.h"
 #include "fs_guest.h"
 #include "fs_jump.h"
 #include "fs_match_entry.h"
+#include "fs_match_log.h"
 #include "fs_match_setup.h"
 #include "fs_match_state.h"
 #include "fs_online.h"
@@ -37,6 +39,8 @@
 #include "fs_online_watch.h"
 #include "fs_replay.h"
 #include "fs_seats.h"
+#include "fs_shared_log.h"
+#include "fs_shared_replay.h"
 #include "fs_speed.h"
 #include "fs_test_play.h"
 #include "fs_trades.h"
@@ -60,11 +64,6 @@ constexpr uint32_t kSceneNumber = 0x2A8, kMainMenu = 12;
 constexpr uint32_t kDecisionSize = 0x18u;    // Game::ST_PROGRESS_STREAM_DATA
 constexpr uint8_t kConcedes = 1, kTimeIsUp = 2, kExtraTime = 4;    // flags of a decision
 constexpr int kModeTurnBegins = 3;
-// The draw for the turn order, which anyone may move along, and windows that also close by themselves, sooner or later
-// on another computer. So these decisions can be missing or come too often, and they change nothing else.
-constexpr bool IsWindow(int mode) { return mode == 2 || mode == 124 || mode == 132; }
-// These don't have to come in the same order everywhere, so they aren't counted. In an auction the host says what counts.
-constexpr bool IsLoose(int mode) { return IsWindow(mode) || mode == OnlineAuction::kMode; }
 constexpr std::size_t kMostWaiting = 2'000;    // from one player. Nobody can get past a draw alone, so there are never many.
 constexpr uint32_t kLastRoll = 0x5734;    // in the board
 constexpr uint32_t kCardBoard = FsGuest::kBoard + 0x51A4u, kPlaces = 64, kPlaceOwner = 0x80, kDeck = 0xC0;    // Gm_ChanceBoard
@@ -93,6 +92,8 @@ enum class Kind : uint8_t {
     Rolling = 10,    // u32 how many decisions came before it, u8 attempt: the die is about to be thrown
     Auction = 11,    // from the host: a bid that counts, or the end; see fs_online_auction.cpp
     ExtraTime = 12,  // u32 how many decisions came before it, u8 seat, u32 turn, u8 attempt: see OnlineTimer
+    Audience = 13,   // from the host: u32 how many decisions came before it, u32 the question's number, u16 votes for each
+                     // choice, u8 attempt; see fs_audience.h
     State = 7,       // from the host: everybody goes back to the beginning of the turn; see TurnStart
 };
 
@@ -190,7 +191,14 @@ constexpr std::size_t kMostEarly = 500;
 bool g_repairLater = false;              // once there is a turn to go back to
 constexpr std::size_t kMostThrows = 64;    // that haven't been thrown yet
 uint32_t g_testedArcade = 0, g_testedCards = 0, g_testedAuction = 0;
+// For a replay, without what is still hidden.
+SharedLog::Recorder g_log{[](const std::string& json) { MatchLog::Data(json); }};
+bool g_fromTheStart = false;
 int g_wantedRoll = 0;                    // what the message says, to compare
+std::map<uint32_t, FsAudience::Votes> g_audience;    // by the number of the question
+std::optional<std::pair<uint32_t, uint8_t>> g_audienceSent;    // on the host: the question, and in which attempt
+constexpr std::size_t kMostAudience = 16;
+
 struct Sum {
     uint8_t attempt;
     uint8_t from;
@@ -245,6 +253,7 @@ void Reseed() {
     }
     Follow(next);
 }
+void KeepRandom(int mode) { g_log.random(g_decisions, mode, g_inStep ? ReadRandom() : g_rules); }
 
 void Put32(Bytes& out, uint32_t value) {
     for (int shift = 24; shift >= 0; shift -= 8) out.push_back(static_cast<uint8_t>(value >> shift));
@@ -326,7 +335,7 @@ bool Watching() { return g_self == kEveryone; }
 void Keep(uint8_t from, const Bytes& message) {
     const auto kind = static_cast<Kind>(message[0]);
     if (g_self != kHostId || g_since.size() >= kMostSince || message.size() > 1 + kDecisionSize + 8 || 
-        (kind != Kind::Decision && kind != Kind::Closed && kind != Kind::Rolling && kind != Kind::Auction && kind != Kind::ExtraTime)) return;
+        (kind != Kind::Decision && kind != Kind::Closed && kind != Kind::Rolling && kind != Kind::Auction && kind != Kind::ExtraTime && kind != Kind::Audience)) return;
     g_since.emplace_back(from, message);
 }
 // To the other players and whoever watches.
@@ -340,7 +349,7 @@ void ForgetSince() {
     std::erase_if(g_since, [](const auto& kept) {
         const Bytes& message = kept.second;
         const auto kind = static_cast<Kind>(message[0]);
-        const std::size_t number = kind == Kind::Rolling || kind == Kind::ExtraTime ? 1 : kind == Kind::Auction ? 2 : 1 + kDecisionSize;
+        const std::size_t number = kind == Kind::Rolling || kind == Kind::ExtraTime || kind == Kind::Audience ? 1 : kind == Kind::Auction ? 2 : 1 + kDecisionSize;
         const uint8_t attempt = AttemptOf(message);
         return message.size() < number + 4 || IsOlder(attempt, g_attempt) || (attempt == g_attempt && Get32(message, number) < g_decisions);
     });
@@ -460,6 +469,8 @@ void WindowClosed() {
 
 void ClearRoom() {
     OnlineAuction::Clear();
+    g_audience.clear();
+    g_audienceSent.reset();
     for (auto& queue : g_arrived) queue.clear();
     g_left.fill(false);
     g_refused.fill(false);
@@ -523,6 +534,7 @@ void GoBack(CpuContext* ctx, uint32_t progress) {
     g_goingBack = g_repairAsked = false;
     g_attempt = g_nextAttempt;
     g_stalled = 0;
+    g_log.back(g_goBack.decisions);
     if (const std::string problem = MatchState::Problem(g_goBack.state); !problem.empty()) {
         RT_LOG(RT_TAG_RUNTIME) << "Online: the host's match can't be used: " << problem << std::endl;
         return OnlineRoom::Leave("This game could not stay in step with the host's, so you left the room.");
@@ -706,6 +718,7 @@ void Count(int mode) {
     if (IsLoose(mode)) return;
     ++g_decisions;
     Reseed();
+    KeepRandom(SharedLog::kAfterDecision);
     g_stopped = mode == kModeStop;
     g_lastDecision = mode;
     g_lastDecisionStep = g_steps;
@@ -715,6 +728,10 @@ void Count(int mode) {
 } // namespace
 
 bool Playing() { return g_playing; }
+bool FromTheStart() { return g_playing && g_fromTheStart; }
+void LogEnds() {
+    if (g_playing) g_log.end();
+}
 bool InMatch() { return g_playing || g_entering || g_startWaiting; }
 
 std::optional<OnlineAuction::Now> Auction() {
@@ -727,7 +744,32 @@ void SendAuction(const Bytes& what) {
     Tell(message);
 }
 // The host's computer players have drawn random numbers while they bid.
-void AuctionOver() { Reseed(); }
+void AuctionOver() {
+    Reseed();
+    KeepRandom(OnlineAuction::kMode);
+    g_log.bid(SharedLog::kAuctionOver, 0);
+}
+void BidCounts(int bidder, uint32_t price) {
+    if (g_playing) g_log.bid(bidder, price);
+}
+
+bool CountsAudience() { return g_playing && (g_self == kHostId || g_alone); }
+void SendAudienceVotes(uint32_t number, const FsAudience::Votes& votes) {
+    const std::pair now{number, g_attempt};
+    if (!CountsAudience() || g_audienceSent == now) return;
+    g_audienceSent = now;
+    g_audience[number] = votes;
+    Bytes message{static_cast<uint8_t>(Kind::Audience)};
+    Put32(message, g_decisions);
+    Put32(message, number);
+    for (const uint16_t each : votes) message.insert(message.end(), {static_cast<uint8_t>(each >> 8), static_cast<uint8_t>(each)});
+    message.push_back(g_attempt);
+    Tell(message);
+}
+std::optional<FsAudience::Votes> AudienceVotes(uint32_t number) {
+    const auto found = g_audience.find(number);
+    return found == g_audience.end() ? std::nullopt : std::optional(found->second);
+}
 
 int PlayerOf(int seat) {
     if (!g_playing || seat < 0 || seat >= 4 || Memory::Read32(Seat(seat) + kSeatCpuHere) != 0) return -1;
@@ -849,6 +891,16 @@ void Received(uint8_t from, const Bytes& data, uint32_t mail) {
         if (!OnlineTimer::Extends(data[5], Get32(data, 6), data[10])) break;
         Keep(from, data);
         return;
+    case Kind::Audience: {
+        FsAudience::Votes votes;
+        if (from != kHostId || g_self == kHostId || size != 9 + votes.size() * 2) break;
+        if (!g_playing && !g_startWaiting) return;
+        for (std::size_t i = 0; i < votes.size(); ++i) votes[i] = static_cast<uint16_t>(data[9 + i * 2] << 8 | data[10 + i * 2]);
+        // A turn that begins again brings the same result once more.
+        g_audience.try_emplace(Get32(data, 5), votes);
+        if (g_audience.size() > kMostAudience) g_audience.erase(g_audience.begin());
+        return;
+    }
     case Kind::Auction:
         if (from != kHostId || g_self == kHostId || !OnlineAuction::Arrived(data.data() + 1, size, g_attempt)) break;
         return;
@@ -1029,6 +1081,8 @@ void MatchStarting(CpuContext* ctx) {
     Reseed();
     WriteRandom(g_rules);    // Loading may draw some too.
     g_pressed = {};
+    g_log.clear();
+    g_fromTheStart = !g_following;
     FsSpeed::SetShared(g_speed);
     FsChatter::SetShared(g_chat);
     OnlineTimer::MatchStarting();
@@ -1059,7 +1113,8 @@ bool BeforeStep(CpuContext* ctx, uint32_t progress) {
     if (g_repairLater) Repair();
     if (g_goingBack) GoBack(ctx, progress);
     if (g_drawing && !Drawn(g_draw)) return false;
-    g_drawing = false;
+    if (std::exchange(g_drawing, false)) KeepRandom(g_mode);
+    if (!FsAudience::Ready()) return false;
     g_pictures = ReadRandom();
     WriteRandom(g_rules);
     g_inStep = true;
@@ -1110,9 +1165,9 @@ void Acts(CpuContext* ctx, uint32_t input) {
     for (uint32_t i = 0; i < g_press.size(); ++i) Memory::Write8(input + kIn + i, g_press[i]);
 }
 
-void DrawCard(uint32_t board, uint32_t place) {
-    if (!g_playing || place >= kPlaces) return;
-    if (static_cast<int8_t>(Memory::Read8(board + kPlaceOwner + place)) >= 0 || Memory::Read16(board + place * 2) != 0) return;
+std::vector<uint8_t> CardsLeft(uint32_t board, uint32_t place, uint32_t* count) {
+    if (place >= kPlaces) return {};
+    if (static_cast<int8_t>(Memory::Read8(board + kPlaceOwner + place)) >= 0 || Memory::Read16(board + place * 2) != 0) return {};
     std::vector<uint8_t> left;
     for (uint32_t i = 0; i < kPlaces; ++i) left.push_back(Memory::Read8(board + kDeck + i));
     uint32_t taken = 0;
@@ -1126,6 +1181,19 @@ void DrawCard(uint32_t board, uint32_t place) {
         if (drawn == left.end() && card == 117) drawn = std::find(left.begin(), left.end(), 127);
         if (drawn != left.end()) left.erase(drawn);
     }
+    if (count != nullptr) *count = taken;
+    return left;
+}
+
+void HideCards() {
+    for (uint32_t i = 0; i < kPlaces; ++i)
+        if (static_cast<int8_t>(Memory::Read8(kCardBoard + kPlaceOwner + i)) < 0) Memory::Write16(kCardBoard + i * 2, 0);
+}
+
+void DrawCard(uint32_t board, uint32_t place) {
+    if (!g_playing) return;
+    uint32_t taken = 0;
+    const std::vector<uint8_t> left = CardsLeft(board, place, &taken);
     if (left.empty()) return;
     // The grid is a task of its own, which runs outside the match's steps. So this can't use the match's random numbers,
     // which may have moved on differently elsewhere. It doesn't depend on the decisions either, or moving about on the
@@ -1138,12 +1206,13 @@ void DrawCard(uint32_t board, uint32_t place) {
     // FS_TEST_ONLINE_CARD=NUMBER: always this one.
     if (static const char* const test = TestSwitch("FS_TEST_ONLINE_CARD"); test != nullptr) card = static_cast<uint32_t>(std::atoi(test));
     Memory::Write16(board + place * 2, static_cast<uint16_t>(card));
+    g_log.card(card);
 }
 
 void TurnBegins(CpuContext* ctx) {
     if (!g_playing || !g_inStep) return;
-    for (uint32_t i = 0; i < kPlaces; ++i)    // The game has laid out all cards at the start.
-        if (static_cast<int8_t>(Memory::Read8(kCardBoard + kPlaceOwner + i)) < 0) Memory::Write16(kCardBoard + i * 2, 0);
+    HideCards();
+    g_log.turn(g_decisions);
     static bool drifted = false;
     if (static const char* const test = TestSwitch("FS_TEST_ONLINE_DRIFT"); test != nullptr && !drifted && g_turn == static_cast<uint32_t>(std::atoi(test))) {
         drifted = true;
@@ -1166,7 +1235,9 @@ void ArcadeOpens() {
     Put32(from, g_arcadeGames++);
     from.push_back('a');
     g_arcadeDraw.reset();
-    OnlineArcade::Begin(netplay::sha256(from.data(), from.size()));
+    const netplay::Hash layout = netplay::sha256(from.data(), from.size());
+    g_log.arcadeOpens(layout);
+    OnlineArcade::Begin(layout);
 }
 
 std::optional<netplay::Hash> ArcadeDrawn() {
@@ -1177,15 +1248,43 @@ std::optional<netplay::Hash> ArcadeDrawn() {
     Bytes from(result->begin(), result->end());
     Put32(from, g_match.seed);
     from.push_back('b');
-    return netplay::sha256(from.data(), from.size());
+    const netplay::Hash drawn = netplay::sha256(from.data(), from.size());
+    g_log.arcadeChoice(drawn);
+    return drawn;
 }
 
 void ArcadeEnds(uint32_t result) {
     OnlineArcade::End();
+    if (g_playing) g_log.arcadeEnds();
     if (!g_playing || !Tracing()) return;
     Bytes all;
     for (uint32_t i = 0; i < kArcadeResultSize; ++i) all.push_back(Memory::Read8(result + i));
     RT_LOG(RT_TAG_RUNTIME) << "Online: arcade result " << Hex(all.data(), all.size()) << std::endl;
+}
+
+void ForTests(CpuContext* ctx, uint32_t progress, int mode, uint32_t turn) {
+    // FS_TEST_ONLINE_ARCADE=TURN[,GAME]: from then on, every player goes to an arcade game instead of throwing the die:
+    // each in its turn, or always GAME (0 to 3; 3 is the Slurpodrome).
+    if (static const char* const test = TestSwitch("FS_TEST_ONLINE_ARCADE"); test != nullptr && mode == kModeDice && turn > static_cast<uint32_t>(std::atoi(test)) && turn != g_testedArcade) {
+        g_testedArcade = turn;
+        const char* const one = std::strchr(test, ',');
+        Memory::Write8(FsMatchEntry::Settings() + kArcade, static_cast<uint8_t>((one != nullptr ? std::atoi(one + 1) : static_cast<int>(turn)) % 4));
+        const FsGuest::Stack stack(ctx);
+        FsGuest::Call(ctx, 0x800C08E8u, {progress, 123, 0xFFFFFFFFu, 0xFFFFFFFFu, 0});    // GameProgress::changeMode
+    }
+    // FS_TEST_ONLINE_AUCTION=TURN: from then on, a shop that nobody has is auctioned at the end of every turn.
+    if (static const char* const test = TestSwitch("FS_TEST_ONLINE_AUCTION"); test != nullptr && mode == kModeDice && turn > static_cast<uint32_t>(std::atoi(test)) && turn != g_testedAuction) {
+        g_testedAuction = turn;
+        OnlineAuction::Hold(ctx, progress);
+    }
+    // FS_TEST_ONLINE_CARDS=TURN: the same with a venture card.
+    if (static const char* const test = TestSwitch("FS_TEST_ONLINE_CARDS"); test != nullptr && mode == kModeDice && turn > static_cast<uint32_t>(std::atoi(test)) && turn != g_testedCards) {
+        g_testedCards = turn;
+        // Nobody has thrown the die, and one of the cards moves on by the last throw.
+        if (Memory::Read32(FsGuest::kBoard + kLastRoll) == 0) Memory::Write32(FsGuest::kBoard + kLastRoll, 1 + turn % 6);
+        const FsGuest::Stack stack(ctx);
+        FsGuest::Call(ctx, 0x800C08E8u, {progress, 26, 0xFFFFFFFFu, 0xFFFFFFFFu, 0});    // GameProgress::changeMode
+    }
 }
 
 void AfterStep(CpuContext* ctx, uint32_t progress) {
@@ -1195,6 +1294,7 @@ void AfterStep(CpuContext* ctx, uint32_t progress) {
     WriteRandom(g_pictures);
     if (std::exchange(g_reseedAfter, false)) {
         Reseed();
+        KeepRandom(SharedLog::kAfterDecision);
         const int roll = static_cast<int32_t>(Memory::Read32(progress + kRoll));
         if (roll != g_wantedRoll) RT_LOG(RT_TAG_RUNTIME) << "Online: out of step, a roll of " << g_wantedRoll << " is " << roll << " here" << std::endl;
     }
@@ -1214,28 +1314,7 @@ void AfterStep(CpuContext* ctx, uint32_t progress) {
         g_drawing = true;
         g_draw = DrawOf(mode);
     }
-    // FS_TEST_ONLINE_ARCADE=TURN[,GAME]: from then on, every player goes to an arcade game instead of throwing the die:
-    // each in its turn, or always GAME (0 to 3; 3 is the Slurpodrome).
-    if (static const char* const test = TestSwitch("FS_TEST_ONLINE_ARCADE"); test != nullptr && mode == kModeDice && g_turn > static_cast<uint32_t>(std::atoi(test)) && g_turn != g_testedArcade) {
-        g_testedArcade = g_turn;
-        const char* const one = std::strchr(test, ',');
-        Memory::Write8(FsMatchEntry::Settings() + kArcade, static_cast<uint8_t>((one != nullptr ? std::atoi(one + 1) : static_cast<int>(g_turn)) % 4));
-        const FsGuest::Stack stack(ctx);
-        FsGuest::Call(ctx, 0x800C08E8u, {progress, 123, 0xFFFFFFFFu, 0xFFFFFFFFu, 0});    // GameProgress::changeMode
-    }
-    // FS_TEST_ONLINE_AUCTION=TURN: from then on, a shop that nobody has is auctioned at the end of every turn.
-    if (static const char* const test = TestSwitch("FS_TEST_ONLINE_AUCTION"); test != nullptr && mode == kModeDice && g_turn > static_cast<uint32_t>(std::atoi(test)) && g_turn != g_testedAuction) {
-        g_testedAuction = g_turn;
-        OnlineAuction::Hold(ctx, progress);
-    }
-    // FS_TEST_ONLINE_CARDS=TURN: the same with a venture card.
-    if (static const char* const test = TestSwitch("FS_TEST_ONLINE_CARDS"); test != nullptr && mode == kModeDice && g_turn > static_cast<uint32_t>(std::atoi(test)) && g_turn != g_testedCards) {
-        g_testedCards = g_turn;
-        // Nobody has thrown the die, and one of the cards moves on by the last throw.
-        if (Memory::Read32(FsGuest::kBoard + kLastRoll) == 0) Memory::Write32(FsGuest::kBoard + kLastRoll, 1 + g_turn % 6);
-        const FsGuest::Stack stack(ctx);
-        FsGuest::Call(ctx, 0x800C08E8u, {progress, 26, 0xFFFFFFFFu, 0xFFFFFFFFu, 0});    // GameProgress::changeMode
-    }
+    ForTests(ctx, progress, mode, g_turn);
     if (mode != kModeTurnBegins) return;
     g_begun = true;
     OnlineTimer::TurnBegins(g_turn, static_cast<int>(Memory::Read32(progress + kProgressCurrent)));
@@ -1398,6 +1477,7 @@ extern "C" void FS_KeepTurnStart(CpuContext* ctx) {
     static const auto next = ::GuestFunctions::NextTranslation(0x80267288u);
     (*next)(ctx);
     OnlineMatch::TurnBegins(ctx);
+    SharedReplay::TurnBegins();
 }
 REGISTER_NATIVE_WRAPPER_AS(0xF0267288, FS_KeepTurnStart, "FS_KeepTurnStart");
 
@@ -1415,7 +1495,10 @@ REGISTER_NATIVE_WRAPPER_AS(0xF0097098, FS_PlayerActs, "FS_PlayerActs");
 // computer knows it before.
 extern "C" void FS_DrawCard(CpuContext* ctx) {
     static const auto next = ::GuestFunctions::NextTranslation(0x8009C0A4u);
-    if (ctx->gpr[7] == 0) OnlineMatch::DrawCard(ctx->gpr[3], ctx->gpr[4] + ctx->gpr[5] * 8);
+    if (ctx->gpr[7] == 0) {
+        OnlineMatch::DrawCard(ctx->gpr[3], ctx->gpr[4] + ctx->gpr[5] * 8);
+        SharedReplay::DrawCard(ctx->gpr[3], ctx->gpr[4] + ctx->gpr[5] * 8);
+    }
     (*next)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0xF009C0A4, FS_DrawCard, "FS_DrawCard");

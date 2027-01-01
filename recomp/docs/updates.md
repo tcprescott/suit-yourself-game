@@ -33,6 +33,7 @@ name a version that doesn't exist.
 - `libs/community/src/release.cpp` reads the answer. Its tests are in `libs/community/tests`.
 - `runtime/src/fs_update.cpp` asks, on a thread beside the game, and has the window of the menu bar. The last good answer
   is kept as `updates/newest.json` with the settings.
-- `runtime/src/hle/fs_own_updates.cpp` has the screen in the game's menus.
+- `runtime/src/hle/fs_own_about.cpp` shows it in the game's menus, and `fs_own_updates.cpp` has the question for when something online needs
+  a newer version.
 - A build that isn't a release, whose name is a commit, never looks by itself. `FS_TEST_VERSION=0.1.8` makes it take itself
   for that version. `tools/testloop/updates.py` tries it all with a stand-in for GitHub.

@@ -1,4 +1,4 @@
-// c++ -std=c++17 -I recomp/runtime/include recomp/tests/mod_text.cpp -o /tmp/mod_text && /tmp/mod_text
+// A mod's text for the game: what is taken out, and what stays.
 #include <cstdio>
 
 #include "fs_mod_text.h"

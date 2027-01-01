@@ -105,6 +105,7 @@ void DrawCodePanel(ImDrawList& list, const Room& room, const FsPictureText::Area
 
 // A line that goes away by itself.
 std::string g_lineWho, g_line;
+int g_linePlayer = -1;
 std::chrono::steady_clock::time_point g_lineEnds;
 
 // During a match: how many phones play, with the key for the code, and the code itself when somebody wants it.
@@ -116,12 +117,14 @@ void DrawMatch(ImDrawList& list, const Room& room, const FsPictureText::Area& pi
         const auto name = FsPlayerList::NameOf(player, width);
         if (!name) continue;
         usual |= name->middle > 240;
-        if (!PhonePlays(player)) continue;
+        const int phones = PhonesOf(player);
+        if (phones == 0) continue;
         const float wide = std::min(FsMatchLines::Width(MatchLog::PlayerName(player), name->size) * 1.03f, name->widest);
         FsMatchLines::DrawPhone(list, name->left + wide + 11, name->middle - 6.7f, 8.5f);
+        if (phones > 1) FsMatchLines::DrawText(list, std::to_string(phones), name->left + wide + 26, name->middle - 7.5f, 12, 13);    // a team
     }
     if (!g_line.empty() && std::chrono::steady_clock::now() < g_lineEnds)
-        FsMatchLines::Draw(list, {g_lineWho, g_line, FsMatchLines::kNeutral}, width / 2, 24, 0.5f, width - 60);
+        FsMatchLines::Draw(list, {g_lineWho, g_line, g_linePlayer < 0 ? FsMatchLines::kNeutral : FsMatchLines::SeatColor(g_linePlayer)}, width / 2, 24, 0.5f, width - 60);
     // Tables of stocks and standings fill the picture instead, and need the small map's place too.
     if (!usual || !FsPartyJoin::WithFriends()) return;
     FsMatchLines::DrawPhones(list, -1, KeyName(), g_shows ? FsGameMenu::Words("Hide QR code", "Masquer le QR", "Ocultar el QR") : FsGameMenu::Words("QR code", "Code QR", "Código QR"), width - edge, 421);
@@ -132,7 +135,8 @@ void DrawMatch(ImDrawList& list, const Room& room, const FsPictureText::Area& pi
 
 bool ShowsCode() { return g_shows; }
 void ShowCode(bool shows) { g_shows = shows; }
-void ShowLine(const std::string& who, const std::string& what) {
+void ShowLine(const std::string& who, const std::string& what, int player) {
+    g_linePlayer = player;
     g_lineWho = who;
     g_line = what;
     g_lineEnds = std::chrono::steady_clock::now() + std::chrono::seconds(6);

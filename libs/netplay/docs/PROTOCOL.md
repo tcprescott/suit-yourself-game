@@ -33,6 +33,9 @@ When its connection then ends in any way but a normal close (1000), the room wai
 for 10 minutes. Players get HostLeft as always. Phones are closed with HostAway, and can
 join the same code again and wait there.
 
+The header `X-Room-Features: F` asks for features here, where an older server would take them for a part of the code. The answer is
+Features, right after RoomJoined.
+
 With `code` and the same key the host takes the room over, also when its old connection
 hasn't been found dead yet. It gets RoomJoined, and PhoneJoined for each phone that is
 there. From then on the room takes phones only. Without that room or the right key the
@@ -62,7 +65,7 @@ for two minutes. Then it is PlayerLeft, or the end of the room if it was the hos
 ## Features
 
 What has been added to version 2 since. F is the sum of the ones that the host's game knows: 1 for the public list of
-rooms, 2 for watching, 4 for coming back into a match. A server from before this ignores the question and gives no answer. It ends the connection when it gets a
+rooms, 2 for watching, 4 for coming back into a match, 8 for many phones. A server from before this ignores the question and gives no answer. It ends the connection when it gets a
 message that it doesn't know, so the game sends the messages of a feature only when the answer has it.
 
 ## The public list
@@ -112,6 +115,7 @@ Each binary message is a type byte, then the fields.
 | 10 | AllowWatchers | u8 who may: 0 nobody, 1 with the room's code, 2 with a code of its own, 3 with the room's code after the host's yes. Host only |
 | 11 | RemoveWatcher | u8 watcher. Host only |
 | 12 | ToWatcher | u8 watcher, then up to 64 KB, which they get as Data from the host. Host only |
+| 13 | ToPhones | See "Many phones". Host only |
 | 15 | LetWatcherIn | u8 watcher who has asked. Host only |
 | 16 | Data | u8 player or 255 for all others, then up to 64 KB. Only the host may name a player |
 
@@ -156,10 +160,21 @@ A phone sends and gets text messages, up to 2 KB from the phone and 16 KB to it,
 zero characters. It hears only from the host, and only the host hears it. The page
 shouldn't send messages just to stay connected.
 
+## Many phones
+
+With the feature 8, on the library's own server, a room takes 250 phones, with numbers from 0 to 249. Without it, it takes eight, because older games end
+the connection when they hear of a ninth.
+
+ToPhones has any number of texts for some of the phones each, one after the other: u8 count, the phones' numbers, u16 size, then up to 16 KB of UTF-8.
+A phone that has just left is skipped. So the host sends what many are told once, and answers to many at once in one message.
+
+The server counts what goes to the phones of such a room, each text once for every phone: 1 MB a second, after a first 8 MB. Going over ends the host's
+connection. Its phones don't count towards the limits of their network below, as a party is in one: they have their own, 300 at once and 900 that join in a minute.
+
 ## Rules
 
 - The player who creates a room is the host, with ID 0. Others get the lowest free
-  ID, and so do phones, which have numbers of their own from 0 to 7.
+  ID, and so do phones, which have numbers of their own from 0 to 7, or more with the feature 8.
 - What a player who isn't the host says goes to everyone, so nobody can tell two players
   different things. Naming one player ends the connection.
 - Players can't join a locked room. Phones can.

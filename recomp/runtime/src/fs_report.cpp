@@ -157,7 +157,10 @@ void Gather() {
         const auto room = FsParty::Look();
         code(room.code);
         for (const auto& place : room.places)
-            if (place.taken) name(place.name);
+            if (place.taken) {
+                name(place.name);
+                for (const std::string& person : place.people) name(person);
+            }
     }
     for (int seat = 0; seat < 4; ++seat) {
         const auto who = FsSeats::Who(seat);
@@ -247,7 +250,7 @@ Report Make(const About& about, bool withMatch) {
     const Cleaner cleaner = MakeCleaner(folder);
     const std::string log = Read(folder / "console.log");
     report.computer = cleaner.clean(ReportText::Computer(log));
-    if (about.run) report.sections.push_back({"Which run", std::string(about.run->crashed ? "One that crashed" : "An earlier one") + ", started " + Time(about.run->started, "%Y-%m-%d %H:%M UTC", false)});
+    if (about.run) report.sections.push_back({"Which run", std::string(about.run->frozen ? "One that froze" : about.run->crashed ? "One that crashed" : "An earlier one") + ", started " + Time(about.run->started, "%Y-%m-%d %H:%M UTC", false)});
     report.sections.push_back({"Computer", report.computer.empty() ? "The game stopped before it knew.\n" : report.computer});
     report.sections.push_back({"Mods and texture pack", cleaner.clean(Mods())});
     report.sections.push_back({"Settings", cleaner.clean(ReportText::Settings(Read(RuntimeConfigFile::ResolveConfigPath())))});
@@ -374,10 +377,10 @@ void Begin(const std::optional<ReportText::Run>& crash) {
     g_page.chosen = 0;
     const auto runs = ReportText::Runs(Logs(), ProcessId());
     const auto add = [](const ReportText::Run& run) {
-        g_page.about.push_back({std::string(run.crashed ? "The crash on " : "The game on ") + Time(run.started, "%Y-%m-%d, started at %H:%M", true), run});
+        g_page.about.push_back({std::string(run.frozen ? "The game that froze on " : run.crashed ? "The crash on " : "The game on ") + Time(run.started, "%Y-%m-%d, started at %H:%M", true), run});
     };
     for (std::size_t i = 0; i < runs.size() && g_page.about.size() < 8; ++i) {
-        // The last run in any case: a game that froze and was closed by force leaves no other mark.
+        // The last run in any case: a game that somebody closed by force within seconds, or that froze while it started, leaves no other mark.
         if (i != 0 && !runs[i].crashed) continue;
         add(runs[i]);
         if (crash && runs[i].folder == crash->folder) g_page.chosen = static_cast<int>(g_page.about.size()) - 1;
@@ -480,8 +483,9 @@ void EveryFrame() {
     detail::Gather();
     FsHostTrace::CrashForTest(false);
     if (!detail::g_crash) return;
+    const bool frozen = detail::g_crash->frozen;
     detail::Begin(std::exchange(detail::g_crash, {}));
-    detail::g_page.message = "The game stopped unexpectedly last time. A report can help to fix that.";
+    detail::g_page.message = frozen ? "The game froze last time. A report can help to fix that." : "The game stopped unexpectedly last time. A report can help to fix that.";
     FsMenu::OpenWindow(kWindowTitle, DrawWindow, kWindowSize);
 }
 

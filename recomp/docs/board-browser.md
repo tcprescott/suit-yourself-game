@@ -11,7 +11,9 @@ you chose.
   buttons turn a page
 - On a controller, go up to the search and press OK for letters on screen
 - Right or OK leads to the board's buttons: Download, with or without its music, then "Play", or "Choose" before a match.
-  "Play" goes to Free Play, with the board chosen once you pick the rules it was made for, which the button names
+  "Play" goes to the start of Free Play, where you choose who plays. The board is then chosen in the list. The
+  button names the rules that the board was made for, Easy or Standard. The game uses those until you are back at the main
+  menu, which goes by the rules you chose yourself again
 - Remove takes a second press
 
 The [window](custom-boards.md) with the same list is still there, under Suit Yourself > Boards and in the menu bar.

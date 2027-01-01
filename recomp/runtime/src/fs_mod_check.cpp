@@ -84,6 +84,16 @@ struct MadeUpMatch : scripting::GameView {
         return true;
     }
 
+    // The audience has voted by the next turn: for another choice each time, and sometimes not at all.
+    std::optional<scripting::Question> asked;
+    int polls = 0;
+    bool ask(const scripting::Question& question) override {
+        if (asked) return false;
+        asked = question;
+        return true;
+    }
+    bool giveCard(int, int) override { return true; }
+
     // A match is on once the first turn begins, as in the game.
     int turn = 0;
     bool inMatch = true;
@@ -162,6 +172,7 @@ const std::map<std::string, std::function<void(Questions&, const std::string&)>>
     static const auto squares = [](const auto& ask) { for (int i = 0; i < static_cast<int>(MadeUpMatch::kTypes.size()); ++i) ask(Square{i}); };
     static const std::map<std::string, std::function<void(Questions&, const std::string&)>> all = {
         {"turn_begins", [](Questions&, const std::string&) {}},    // Impl does it, between the others
+        {"audience_chose", [](Questions&, const std::string&) {}},    // the same, after game.ask
         {"can_collect_salary", [](Questions& a, const std::string& e) { players([&](Player p) { a.flag(e, {p}, p.index >= 2); }); }},
         {"salary", [](Questions& a, const std::string& e) { players([&](Player p) { for (int v : {250, 1430}) a.number(e, {p}, v, 0, 999999); }); }},
         {"land", [](Questions& a, const std::string& e) { players([&](Player p) { squares([&](Square s) { a.number(e, {p, s}, s.index == 16 ? 12 : 0, 0, 128); }); }); }},
@@ -267,7 +278,7 @@ std::string Plainly(const std::string& words, const Question* question) {
     if (const auto at = words.find(" has no field '"); at != std::string::npos) {
         const std::string what = words.substr(0, at), name = words.substr(at + 15, words.rfind('\'') - at - 15);
         std::vector<std::string> fields = what == "player" ? kPlayerFields : what == "square" ? kSquareFields : kMatchFields;
-        if (what == "game") fields.insert(fields.end(), {"on", "random", "memory", "pay", "give", "card"});
+        if (what == "game") fields.insert(fields.end(), {"on", "random", "memory", "pay", "give", "card", "ask", "give_card", "team_vote"});
         const std::string meant = scripting::closest(name, fields);
         return (what == "game" ? what : "A " + what) + " has no '" + name + "'." + (meant.empty() ? "" : " Did you mean '" + meant + "'?");
     }
@@ -305,7 +316,7 @@ const scripting::Offer& Offered() {
                 else if (!word.empty()) each.arguments.push_back(std::exchange(word, ""));
                 if (*c == 0) break;
             }
-            each.answers = each.name != "turn_begins";
+            each.answers = each.name != "turn_begins" && each.name != "audience_chose";
             each.remembers = std::find(FsMods::kModMemoryEvents.begin(), FsMods::kModMemoryEvents.end(), each.name) != FsMods::kModMemoryEvents.end();
             each.inMatch = std::find(kOutsideMatch.begin(), kOutsideMatch.end(), each.name) == kOutsideMatch.end();
             made.events.push_back(std::move(each));
@@ -358,6 +369,7 @@ private:
         int turn;
         const Question* question;    // null: the turn begins, or a card
         int card = 0, player = 0;    // a card that the mod made is played
+        bool vote = false;           // or the audience has voted
     };
 
     void add(int line, bool error, std::string words) {
@@ -403,6 +415,7 @@ private:
         report_.handled.clear();
         for (const auto& event : events)
             if (host_->handles(event)) report_.handled.push_back(event);
+        if (host_->teamVote()) report_.handled.push_back("team_vote");
         for (int card = 1; card <= scripting::kVentureCards; ++card)
             if (const std::string* text = host_->cardText(card)) {
                 report_.handled.push_back("card " + std::to_string(card));
@@ -414,6 +427,7 @@ private:
         plan("start_cash", 0);
         for (int turn = 1; turn <= kTurns; ++turn) {
             if (host_->handles("turn_begins")) plan_.push_back({turn, nullptr});
+            if (host_->handles("audience_chose")) plan_.push_back({turn, nullptr, 0, 0, true});
             for (int card = 1; card <= scripting::kVentureCards; ++card)
                 if (host_->cardText(card)) plan_.push_back({turn, nullptr, card, (turn + card) % 4});
             for (const auto& event : events)
@@ -434,6 +448,17 @@ private:
             auto& [count, first] = changes_[card];
             if (count++ == 0) first = "(player " + std::to_string(step.player + 1) + ") moves " + std::to_string(static_cast<int>(cash)) + "G for the player who drew it";
             return said(nullptr, card, start);
+        }
+        if (step.vote) {
+            const auto asked = std::exchange(match_.asked, std::nullopt);
+            if (!asked || without_.count("audience_chose") != 0) return;
+            const int poll = match_.polls++;
+            const std::size_t chosen = static_cast<std::size_t>(poll) % asked->choices.size();
+            const auto* player = std::get_if<Player>(&asked->choices[chosen]);
+            host_->tell("audience_chose", {asked->name, player ? scripting::Argument(*player) : scripting::Argument(static_cast<double>(chosen + 1))}, poll % 5 == 4 ? 0 : poll + 1);
+            auto& [count, first] = changes_["audience_chose"];
+            if (count++ == 0) first = "\"" + asked->text + "\"";
+            return said(nullptr, "audience_chose", start);
         }
         if (step.question == nullptr) {
             host_->tell("turn_begins", {Player{(step.turn - 1) % 4}}, step.turn);
@@ -493,7 +518,7 @@ private:
 
     void finish() {
         done_ = true;
-        if (host_ && report_.good() && report_.handled.empty() && !lint_.empty) add(0, false, "This mod has no game.on and no game.card, so it changes nothing.");
+        if (host_ && report_.good() && report_.handled.empty() && !lint_.empty) add(0, false, "This mod has no game.on, game.card or game.team_vote, so it changes nothing.");
         host_.reset();
         changes_.insert(kept_.begin(), kept_.end());
         report_.changes.assign(changes_.begin(), changes_.end());

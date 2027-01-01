@@ -240,9 +240,9 @@ struct Client::Impl {
     }
 
     // A new room, as opposed to coming back.
-    bool openNew(const std::string& server, const std::string& where, const std::string& name, uint32_t build, std::string roomKey = {}) {
+    bool openNew(const std::string& server, const std::string& where, const std::string& name, uint32_t build, std::string roomKey = {}, const std::string& more = {}) {
         if (roomKey.empty() && (config.features & kFeatureReturn) != 0) roomKey = newRoomKey();
-        if (!open(server, where, name, build, roomKey)) return false;
+        if (!open(server, where, name, build, roomKey, more)) return false;
         back = {};
         back.server = server;
         back.name = name;
@@ -267,6 +267,7 @@ struct Client::Impl {
         returning = true;
         return true;
     }
+    size_t mostPhones() const { return (features & kFeatureCrowd) != 0 ? kMaxPhones : kFewPhones; }
     static std::string hex(const Bytes& bytes) {
         std::string out;
         for (const uint8_t b : bytes) (out += "0123456789abcdef"[b >> 4]) += "0123456789abcdef"[b & 15];
@@ -455,7 +456,7 @@ struct Client::Impl {
                 const uint8_t phone = r.u8();
                 const Bytes rest = r.rest();
                 const std::string text(rest.begin(), rest.end());
-                if (!r.ok() || id != kHostId || phone >= kMaxPhones || phones[phone] != (type != Msg::PhoneJoined)) return false;
+                if (!r.ok() || id != kHostId || phone >= mostPhones() || phones[phone] != (type != Msg::PhoneJoined)) return false;
                 if (type != Msg::FromPhone) {
                     if (!text.empty()) return false;
                     phones[phone] = type == Msg::PhoneJoined;
@@ -592,7 +593,8 @@ Client::~Client() { leave(); }
 bool Client::create(const std::string& server, const std::string& name, uint32_t build, uint8_t maxPlayers,
                     const std::string& key, const std::string& code) {
     if (maxPlayers < 2 || maxPlayers > kMaxPlayers || (key.empty() ? !code.empty() : !isRoomKey(key)) || (!code.empty() && !isCode(code))) return false;
-    return impl_->openNew(server, "/create?max=" + std::to_string(maxPlayers) + (!code.empty() ? "&code=" + code : impl_->config.features ? "&features=" + std::to_string(impl_->config.features) : ""), name, build, key);
+    return impl_->openNew(server, "/create?max=" + std::to_string(maxPlayers) + (!code.empty() ? "&code=" + code : impl_->config.features ? "&features=" + std::to_string(impl_->config.features) : ""), name, build, key,
+                          !code.empty() && impl_->config.features ? "\r\nX-Room-Features: " + std::to_string(impl_->config.features) : "");
 }
 bool Client::join(const std::string& server, const std::string& typed, const std::string& name, uint32_t build) {
     const std::string code = normalizeCode(typed);
@@ -644,8 +646,21 @@ bool Client::unlistRoom() {
     return true;
 }
 bool Client::sendToPhone(uint8_t phone, const std::string& text) {
-    if (!isHost() || text.size() > kMaxToPhone || (phone != kEveryone && phone >= kMaxPhones) || !isValidText(text)) return false;
+    if (!isHost() || text.size() > kMaxToPhone || (phone != kEveryone && phone >= impl_->mostPhones()) || !isValidText(text)) return false;
     impl_->write(Writer(Msg::ToPhone).u8(phone).raw(text.data(), text.size()));
+    return true;
+}
+bool Client::sendToPhones(const std::vector<PhoneText>& texts) {
+    if (!isHost() || (features() & kFeatureCrowd) == 0) return false;
+    Writer all(Msg::ToPhones);
+    size_t size = 0;
+    for (const auto& [phones, text] : texts) {
+        size += 3 + phones.size() + text.size();
+        if (phones.empty() || phones.size() > kMaxPhones || std::any_of(phones.begin(), phones.end(), [](uint8_t id) { return id >= kMaxPhones; }) ||
+            text.size() > kMaxToPhone || size > kMaxData || !isValidText(text)) return false;
+        all.u8(static_cast<uint8_t>(phones.size())).raw(phones.data(), phones.size()).u16(static_cast<uint16_t>(text.size())).raw(text.data(), text.size());
+    }
+    if (size > 0) impl_->write(all);
     return true;
 }
 void Client::allowWatchers(Watching who) { if (isHost() && (features() & kFeatureWatch) != 0) impl_->write(Writer(Msg::AllowWatchers).u8(static_cast<uint8_t>(who))); }

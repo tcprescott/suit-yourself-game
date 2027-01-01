@@ -22,10 +22,12 @@
 #include <imgui.h>
 
 #include "abi_bridge.h"
+#include "fs_audience.h"
 #include "fs_game_menu.h"
 #include "fs_guest.h"
 #include "fs_input.h"
 #include "fs_match_log.h"
+#include "fs_mods_shared.h"
 #include "fs_online.h"
 #include "fs_online_match.h"
 #include "fs_online_timer.h"
@@ -34,11 +36,13 @@
 #include "fs_party_setup.h"
 #include "fs_player_list.h"
 #include "fs_privacy.h"
+#include "fs_seats.h"
 #include "guest_function_imports.h"
 #include "memory.h"
 #include "netplay/client.h"
 #include "party/message.h"
 #include "party/name.h"
+#include "party/team.h"
 #include "runtime_log.h"
 
 namespace FsParty {
@@ -53,20 +57,32 @@ constexpr int kAwayFrames = 60 * 20;            // then another phone may take t
 
 // ---- phones and seats ----
 
-struct Seat {
-    std::u16string name;      // typed on the phone and checked; empty: called like the character
-    std::string key;          // a secret of the page that holds it; empty: free
+// Somebody with a phone who has a seat, alone or with others.
+struct Person {
+    std::u16string name;      // typed on the phone and checked; may be empty
+    std::string key;          // a secret of the page
     int phone = -1;           // the relay's number for it, or -1 while it is away
     uint32_t lost = 0;        // the frame in which it went
-    std::deque<uint32_t> taps;
-    int hold = 0;             // frames left of the tap being pressed, then of the gap after it
     std::string told;         // the last "me" it got
     std::string shown;        // the last "setup" it got
     std::string clock;        // the last "clock" it got
-    int character = -1;       // chosen on the phone; -1: any
+    std::string team;         // the last "team" it got
     size_t pictures = 0;      // how many of the pictures it got
     size_t boards = 0;        // how many of the messages with custom boards it got
     int boardsVersion = 0;    // of which list
+};
+
+constexpr size_t kPicturesFor = 16;                               // phones in the room, at most
+constexpr size_t kTeam = 2, kVotingTeam = netplay::kMaxPhones;    // people on one seat, and when teams vote
+
+struct Seat {
+    std::vector<Person> people;    // in the order in which they came; empty: free
+    std::u16string name;           // of the team, or kept from who had the seat before; empty: the first person's
+    party::Team team;
+    int decider = party::Team::kNobody;    // whose answer counts, as the phones know it
+    std::deque<uint32_t> taps;
+    int hold = 0;             // frames left of the tap being pressed, then of the gap after it
+    int character = -1;       // chosen on the phone; -1: any
 };
 
 struct Choice {
@@ -83,10 +99,16 @@ struct Ask {
     int mode = -1;
     std::string body;
     size_t choices = 0;
+    std::vector<bool> on;     // which of them can be chosen
     uint32_t seen = 0;        // the last frame in which the screen still waited
     uint32_t fresh = 0;       // the frame since which it reads like this; 0 once the phone shows it
     uint32_t answered = 0;    // the frame in which the answer was given; 0: not yet
     int pick = -1, amount = 0;
+    bool pad = false;         // can be answered again and again
+    std::string hint;         // what the partner suggests, as the message that says so
+    std::map<int, party::Vote> votes;    // of a team that votes, by the relay's number of the phone
+    std::chrono::steady_clock::time_point until;    // when they are counted; from the first vote on
+    bool news = false;        // the phones haven't heard of the last vote
 };
 
 // Screens without choices of their own; see Answer.
@@ -131,18 +153,35 @@ public:
         client_.poll();
         return client_.nextEvent(event);
     }
-    // The relay closes a room whose game sends more than 100 messages a second, and phones can cause messages. So what
+    // The server closes a room whose game sends more than 100 messages a second, and phones can cause messages. So what
     // is too much waits here, in its order, and who sends things that can wait asks busy() first.
+    // It leaves with flush(), so that what many phones are told at the same time is sent once.
     void tell(int phone, std::string text) {
+        if (text.size() > netplay::kMaxToPhone || !netplay::isValidText(text)) return;    // or nothing that is sent with it would arrive
         const std::lock_guard lock(lock_);
-        if (waiting_.size() < 400) waiting_.emplace_back(phone, std::move(text));
+        const auto id = static_cast<uint8_t>(phone);
+        size_t looked = 0;
+        for (auto at = waiting_.rbegin(); at != waiting_.rend() && ++looked <= 50; ++at) {
+            const bool same = at->text == text;
+            if (std::ranges::find(at->phones, id) != at->phones.end()) break;    // it has to get this one later
+            if (!same) continue;
+            at->phones.push_back(id);
+            return count(1, text.size());
+        }
+        if (waiting_.size() >= 4000) return;
+        count(1, text.size());
+        due_.upload += static_cast<double>(text.size());
+        waiting_.push_back({{id}, std::move(text)});
+    }
+    void flush() {
+        const std::lock_guard lock(lock_);
         send();
     }
     // `spare` is how many messages must still be possible at once.
     bool busy(double spare) {
         const std::lock_guard lock(lock_);
-        send();
-        return !waiting_.empty() || messages_ < spare;
+        refill();
+        return crowd() ? reach_ - due_.bytes < spare * 2000 || bytes_ - due_.upload < spare * 1000 : messages_ - due_.messages < spare || bytes_ <= due_.bytes;
     }
     void remove(uint8_t player) {
         const std::lock_guard lock(lock_);
@@ -153,28 +192,64 @@ private:
     // Phones wait meanwhile, so a dead connection should be noticed soon. The relay answers pings without any cost.
     static netplay::ClientConfig Settings() {
         netplay::ClientConfig settings = FsOnline::ClientSettings();
+        settings.features = netplay::kFeatureCrowd;
         settings.pingEveryMs = 5'000;
         settings.silenceTimeoutMs = 15'000;
         return settings;
     }
-    void send() {
+    bool crowd() const { return (client_.features() & netplay::kFeatureCrowd) != 0; }
+    void count(double messages, size_t bytes) {
+        due_.messages += messages;
+        due_.bytes += messages < 0 ? -static_cast<double>(bytes) : static_cast<double>(bytes);
+    }
+    void refill() {
         const auto now = std::chrono::steady_clock::now();
         const double seconds = std::chrono::duration<double>(now - counted_).count();
         counted_ = now;
         messages_ = std::min(messages_ + seconds * 60, 120.0);
         bytes_ = std::min(bytes_ + seconds * 150'000, 300'000.0);
-        for (; !waiting_.empty() && messages_ >= 1 && bytes_ > 0; waiting_.pop_front()) {
-            const auto& [phone, text] = waiting_.front();
-            client_.sendToPhone(static_cast<uint8_t>(phone), text);
+        reach_ = std::min(reach_ + seconds * 600'000, 3'000'000.0);
+    }
+    void send() {
+        refill();
+        const auto left = [this](const netplay::PhoneText& one) {
+            bytes_ -= static_cast<double>(one.text.size());
+            for (size_t i = 0; i < one.phones.size(); ++i) count(-1, one.text.size());
+        };
+        while (crowd() && !waiting_.empty() && messages_ >= 1 && bytes_ > 0 && reach_ > 0) {
+            std::vector<netplay::PhoneText> some;
+            for (size_t size = 0; !waiting_.empty() && size < 32'000 && reach_ > 0; waiting_.pop_front()) {
+                some.push_back(std::move(waiting_.front()));
+                size += some.back().text.size() + some.back().phones.size() + 3;
+                reach_ -= static_cast<double>(some.back().text.size() * some.back().phones.size());
+                left(some.back());
+                due_.upload -= static_cast<double>(some.back().text.size());
+            }
+            client_.sendToPhones(some);
             messages_ -= 1;
-            bytes_ -= static_cast<double>(text.size());
+        }
+        // An older server only has eight phones, and each of them gets its own.
+        while (!crowd() && !waiting_.empty() && messages_ >= 1 && bytes_ > 0) {
+            netplay::PhoneText& next = waiting_.front();
+            client_.sendToPhone(next.phones.front(), next.text);
+            left({{next.phones.front()}, next.text});
+            messages_ -= 1;
+            next.phones.erase(next.phones.begin());
+            if (!next.phones.empty()) continue;
+            due_.upload -= static_cast<double>(next.text.size());
+            waiting_.pop_front();
         }
     }
 
     std::mutex lock_;
-    std::deque<std::pair<int, std::string>> waiting_;
+    std::deque<netplay::PhoneText> waiting_;
+    struct {
+        double messages = 0, bytes = 0;    // one for each phone
+        double upload = 0;                 // one for each text
+    } due_;
     std::chrono::steady_clock::time_point counted_ = std::chrono::steady_clock::now();
     double messages_ = 60, bytes_ = 150'000;    // that may still go out now
+    double reach_ = 1'500'000;                  // the same for the bytes that the server makes of them
     std::condition_variable stopped_;
     netplay::Client client_;
     bool fits_ = false, stop_ = false;
@@ -236,15 +311,51 @@ constexpr uint32_t kLookAtDie = 20;
 // The last thing that was said, for screens that only wait for OK.
 std::string g_said;
 
+// What the audience is asked, and who of them wants what. The votes stay until the next question, so that they can be
+// counted after this one has closed.
+struct {
+    std::optional<FsAudience::Poll> open;
+    uint32_t number = 0;
+    int id = 0;                  // for the phones
+    std::string message;
+    std::map<int, int> votes;    // by the relay's number of the phone: nobody votes twice while they are there
+} g_poll;
+
+// While a mod has the teams vote on everything.
+std::optional<scripting::TeamVote> g_vote;
+
 int ReadInt(uint32_t address) { return static_cast<int32_t>(Memory::Read32(address)); }
 
-Seat* SeatOf(int phone) {
-    const auto found = std::ranges::find(g_seats, phone, &Seat::phone);
-    return phone >= 0 && found != g_seats.end() ? &*found : nullptr;
+// A seat and the person on it, both -1 when there is none.
+struct Who {
+    int seat = -1, person = -1;
+};
+template <class Value> Who Find(const Value& value, Value Person::*what) {
+    for (int i = 0; i < kSeats; ++i)
+        for (size_t p = 0; p < g_seats[i].people.size(); ++p)
+            if (g_seats[i].people[p].*what == value) return {i, static_cast<int>(p)};
+    return {};
 }
+Who WhoHas(int phone) { return phone < 0 ? Who{} : Find(phone, &Person::phone); }
+
+std::vector<bool> Here(const Seat& seat) {
+    std::vector<bool> here;
+    for (const Person& person : seat.people) here.push_back(person.phone >= 0);
+    return here;
+}
+int PhonesAt(const Seat& seat) { return static_cast<int>(std::ranges::count_if(seat.people, [](const Person& person) { return person.phone >= 0; })); }
+bool Votes(const Seat& seat) { return g_vote && seat.people.size() > 1; }
+// Where one tap is enough, or taps can go on and on, the first one counts and nobody votes.
+bool Votes(const Seat& seat, const Ask& ask) { return Votes(seat) && ask.choices > 1 && !ask.pad; }
+int DeciderOf(const Seat& seat) { return !Votes(seat) ? seat.team.decider(Here(seat)) : PhonesAt(seat) > 0 ? party::Team::kEverybody : party::Team::kNobody; }
+const std::u16string& NameOf(const Seat& seat) { return seat.name.empty() && !seat.people.empty() ? seat.people.front().name : seat.name; }
 
 void Tell(int phone, const std::string& text) {
     if (g_room && phone >= 0) g_room->tell(phone, text);
+}
+void TellSeat(const Seat& seat, const std::string& text, int but = -1) {
+    for (size_t p = 0; p < seat.people.size(); ++p)
+        if (static_cast<int>(p) != but) Tell(seat.people[p].phone, text);
 }
 
 // 0x84 bytes for each player: the name in UTF-16 at 4, who plays at 0x54 (1: the computer), the controller at 0x60.
@@ -263,6 +374,17 @@ int PlayerOf(int seat) {
     for (int player = 0; player < 4; ++player) {
         const uint32_t info = PlayerInfo(player);
         if (info != 0 && ReadInt(info + 0x54) != 1 && ReadInt(info + 0x60) == seat) return player;
+    }
+    return -1;
+}
+
+// The player of this seat while the computer plays for it, or -1.
+int StandInOf(int seat) {
+    if (!InMatch()) return -1;
+    for (int player = 0; player < 4; ++player) {
+        const uint32_t info = PlayerInfo(player);
+        if (info == 0 || ReadInt(info + 0x54) != 1 || ReadInt(info + 0x60) != seat) continue;
+        if (const auto plays = FsSeats::Who(player); plays == FsSeats::Plays::StandIn || plays == FsSeats::Plays::Conceded) return player;
     }
     return -1;
 }
@@ -291,7 +413,7 @@ std::u16string ShownName(int player) {
 void WriteNames(CpuContext* ctx) {
     if (InMatch() && !FsPartyJoin::WithFriends()) return;    // somebody plays alone while a room is open
     for (int i = 0; i < kSeats; ++i) {
-        const std::u16string& name = g_seats[i].name;
+        const std::u16string& name = NameOf(g_seats[i]);
         const int player = name.empty() ? -1 : PlayerOf(i);
         if (player < 0) continue;
         bool twice = false;    // another player's character may be called the same
@@ -304,22 +426,55 @@ void WriteNames(CpuContext* ctx) {
     }
 }
 
+bool LongAway(const Person& person) { return person.phone < 0 && g_frame - person.lost > kAwayFrames; }
+
 // Whether a phone can take it. During a match that is only a person's.
 bool IsFree(int i) {
     const Seat& seat = g_seats[static_cast<size_t>(i)];
-    return !FsPartyJoin::Holds(i) && (!InMatch() || PlayerOf(i) >= 0) && (seat.key.empty() || (seat.phone < 0 && g_frame - seat.lost > kAwayFrames));
+    return !FsPartyJoin::Holds(i) && (!InMatch() || PlayerOf(i) >= 0) && std::ranges::all_of(seat.people, LongAway);
+}
+
+// Where one more person fits on a seat that somebody has: behind the others, or in place of one who is gone. Otherwise -1.
+int RoomInTeam(int i) {
+    const std::vector<Person>& people = g_seats[static_cast<size_t>(i)].people;
+    if (people.empty() || FsPartyJoin::Holds(i) || IsFree(i) || (InMatch() && PlayerOf(i) < 0)) return -1;
+    if (people.size() < (g_vote ? kVotingTeam : kTeam)) return static_cast<int>(people.size());
+    const auto gone = std::ranges::find_if(people, LongAway);
+    return gone == people.end() ? -1 : static_cast<int>(gone - people.begin());
+}
+
+// How many people each team has that someone who joins could get into, or -1. Teams that are there come first, and then free places until
+// there are as many as the mod wants.
+std::vector<int> Teams() {
+    std::vector<int> teams(kSeats, -1);
+    if (!g_newPhones) return teams;
+    std::vector<int> sizes;
+    for (const Seat& seat : g_seats)
+        if (!seat.people.empty()) sizes.push_back(static_cast<int>(std::ranges::count_if(seat.people, [](const Person& person) { return !LongAway(person); })));
+    int more = InMatch() ? g_vote->teams : party::openTeams(sizes, g_vote->teams);    // in a match no place may stay empty
+    for (const bool there : {true, false})
+        for (int i = 0; i < kSeats; ++i) {
+            if (g_seats[static_cast<size_t>(i)].people.empty() == there || (!there && more <= 0)) continue;
+            if (there) --more;
+            if (!IsFree(i) && RoomInTeam(i) < 0) continue;
+            if (!there) --more;
+            teams[static_cast<size_t>(i)] = static_cast<int>(std::ranges::count_if(g_seats[static_cast<size_t>(i)].people, [](const Person& person) { return !LongAway(person); }));
+        }
+    return teams;
 }
 
 void SendSeats(int phone) {
     std::string out = "{\"t\":\"seats\",\"seats\":[";
+    const std::vector<int> teams = g_vote ? Teams() : std::vector<int>();
     for (int i = 0; i < kSeats; ++i) {
         const Seat& seat = g_seats[i];
-        const bool free = g_newPhones && IsFree(i);
+        const bool free = g_vote ? teams[static_cast<size_t>(i)] >= 0 : g_newPhones && IsFree(i);
         const int player = PlayerOf(i);
-        out += (i ? "," : "") + std::string("{\"seat\":") + std::to_string(i + 1) + ",\"free\":" + (free ? "true" : "false") +
-               ",\"name\":" + quote(!seat.name.empty() ? Utf8(seat.name) : player < 0 ? "" : MatchLog::PlayerName(player)) + '}';
+        out += (i ? "," : "") + std::string("{\"seat\":") + std::to_string(i + 1) + ",\"free\":" + (free ? "true" : "false") + (!g_vote && g_newPhones && RoomInTeam(i) >= 0 ? ",\"team\":1" : "") +
+               ",\"name\":" + quote(!NameOf(seat).empty() ? Utf8(NameOf(seat)) : player < 0 ? "" : MatchLog::PlayerName(player)) + '}';
     }
-    Tell(phone, out + "],\"shut\":" + (g_newPhones ? "0}" : "1}"));
+    const bool any = std::ranges::any_of(teams, [](int people) { return people >= 0; });    // the phone then only says that it wants in
+    Tell(phone, out + (any ? "],\"vote\":1" : "]") + ",\"shut\":" + (g_newPhones ? "0}" : "1}"));
 }
 
 // About once a second at most, however often the seats change.
@@ -329,50 +484,202 @@ void SendDueSeats() {
     const auto now = std::chrono::steady_clock::now();
     if (g_seatsDue.empty() || now - last < std::chrono::seconds(1)) return;
     last = now;
-    for (const int phone : std::exchange(g_seatsDue, {})) if (g_phones.contains(phone) && SeatOf(phone) == nullptr) SendSeats(phone);
+    for (const int phone : std::exchange(g_seatsDue, {})) if (g_phones.contains(phone) && WhoHas(phone).seat < 0) SendSeats(phone);
+}
+
+void SendPoll(int phone) {
+    if (g_poll.open) Tell(phone, g_poll.message);
+}
+// Tells the phones without a place when a question opens or closes.
+void NotePoll() {
+    auto now = FsAudience::Now();
+    if (now.has_value() == g_poll.open.has_value() && (!now || (now->number == g_poll.open->number && now->closes == g_poll.open->closes))) return;
+    g_poll.open = std::move(now);
+    if (g_poll.open) {
+        g_poll.number = g_poll.open->number;
+        g_poll.votes.clear();
+        g_poll.message = "{\"t\":\"poll\",\"id\":" + std::to_string(++g_poll.id) + ",\"text\":" + quote(g_poll.open->text) + ",\"choices\":[";
+        for (size_t i = 0; i < g_poll.open->choices.size(); ++i) g_poll.message += (i ? "," : "") + quote(g_poll.open->choices[i]);
+        g_poll.message += "]}";
+    }
+    for (const int phone : g_phones)
+        if (WhoHas(phone).seat < 0) Tell(phone, g_poll.open ? g_poll.message : "{\"t\":\"poll\"}");
+}
+void Vote(int phone, const party::Message& message) {
+    const int pick = message.number("pick");
+    if (const int n = message.number("n"); n >= 0) Tell(phone, "{\"t\":\"got\",\"n\":" + std::to_string(n) + '}');
+    if (g_poll.open && message.number("id") == g_poll.id && pick >= 0 && static_cast<size_t>(pick) < g_poll.open->choices.size()) g_poll.votes[phone] = pick;
 }
 
 void TellAllSeats() {
     for (const int phone : g_phones)
-        if (SeatOf(phone) == nullptr) TellSeats(phone);
+        if (WhoHas(phone).seat < 0) TellSeats(phone);
+}
+
+// Whether anybody else is called so. A team may have the name of one of its people.
+bool IsTaken(const std::u16string& name, int seat, int person) {
+    if (name.empty()) return false;
+    for (int i = 0; i < kSeats; ++i) {
+        if (i != seat && party::sameName(g_seats[i].name, name)) return true;
+        for (size_t p = 0; p < g_seats[i].people.size(); ++p)
+            if (!g_vote && (i != seat || (person >= 0 && static_cast<int>(p) != person)) && party::sameName(g_seats[i].people[p].name, name)) return true;
+    }
+    return false;
+}
+
+// How the vote stands, for the phones.
+std::string CountOf(const Seat& seat, const Ask& ask) {
+    std::vector<int> counts(ask.choices);
+    for (const auto& [phone, vote] : ask.votes) ++counts[static_cast<size_t>(vote.pick)];
+    std::string out = "{\"t\":\"votes\",\"id\":" + std::to_string(ask.id) + ",\"of\":" + std::to_string(PhonesAt(seat)) + ",\"left\":" +
+                      std::to_string(std::max<long long>(0, std::chrono::duration_cast<std::chrono::milliseconds>(ask.until - std::chrono::steady_clock::now()).count() / 100)) + ",\"counts\":[";
+    for (size_t c = 0; c < counts.size(); ++c) out += (c ? "," : "") + std::to_string(counts[c]);
+    return out + "]}";
+}
+
+// What one of the people on a seat is asked. Only one of them may decide; the other one can suggest something.
+void SendAsk(int i, size_t person) {
+    const Seat& seat = g_seats[static_cast<size_t>(i)];
+    const Ask& ask = g_asks[static_cast<size_t>(i)];
+    if (ask.id == 0 || ask.fresh != 0 || ask.answered != 0) return;
+    std::string how;
+    if (seat.people.size() > 1) {
+        if (Votes(seat, ask)) how = ",\"vote\":" + std::to_string(g_vote->seconds);
+        else if (seat.decider == party::Team::kEverybody) how = ",\"first\":1";
+        else if (seat.decider >= 0 && seat.decider != static_cast<int>(person)) how = ",\"by\":" + quote(Utf8(seat.people[static_cast<size_t>(seat.decider)].name));
+    }
+    const int phone = seat.people[person].phone;
+    Tell(phone, "{\"t\":\"ask\",\"id\":" + std::to_string(ask.id) + how + ask.body);
+    if (!ask.hint.empty() && seat.decider == static_cast<int>(person)) Tell(phone, ask.hint);
+    if (!ask.votes.empty()) Tell(phone, CountOf(seat, ask));
+}
+
+// The team has decided by itself, or the time is up: what it wants becomes the answer.
+void CountTeam(const Seat& seat, Ask& ask, const std::vector<Choice>& choices) {
+    std::vector<party::Vote> votes;
+    for (const auto& [phone, vote] : ask.votes)
+        if (choices[static_cast<size_t>(vote.pick)].on) votes.push_back(vote);
+    if (votes.empty() || (static_cast<int>(ask.votes.size()) < PhonesAt(seat) && std::chrono::steady_clock::now() < ask.until)) return;
+    const party::Vote most = party::mostWanted(votes, std::random_device{}());
+    ask.pick = most.pick;
+    ask.amount = most.amount;
+    if (std::exchange(ask.news, false)) TellSeat(seat, CountOf(seat, ask));
+    TellSeat(seat, "{\"t\":\"decided\",\"id\":" + std::to_string(ask.id) + ",\"votes\":" + std::to_string(std::ranges::count(votes, most.pick, &party::Vote::pick)) + ",\"pick\":" + std::to_string(ask.pick) +
+                       ",\"amount\":" + std::to_string(ask.amount) + '}');
+}
+// A few times a second, so that people who vote at once don't use up the room's messages.
+void TellVotes() {
+    for (size_t i = 0; i < kSeats; ++i)
+        if (g_asks[i].news && !g_room->busy(20)) {
+            TellSeat(g_seats[i], CountOf(g_seats[i], g_asks[i]));
+            g_asks[i].news = false;
+        }
+}
+
+// Who shares this seat and how they decide, for one of them.
+std::string TeamOf(const Seat& seat, size_t you) {
+    if (seat.people.size() < 2) return "{\"t\":\"team\"}";
+    // The same for everybody, and no list of hundreds of names.
+    if (Votes(seat)) return "{\"t\":\"team\",\"name\":" + quote(Utf8(NameOf(seat))) + ",\"how\":3,\"next\":3,\"decides\":" + std::to_string(seat.decider) + ",\"count\":" + std::to_string(PhonesAt(seat)) + '}';
+    const std::vector<bool> here = Here(seat);
+    const auto number = [](int value) { return std::to_string(value); };
+    std::string out = "{\"t\":\"team\",\"name\":" + quote(Utf8(NameOf(seat))) + ",\"how\":" + number(static_cast<int>(seat.team.how())) + ",\"next\":" + number(static_cast<int>(seat.team.next())) +
+                      ",\"captain\":" + number(seat.team.captain()) + ",\"decides\":" + number(seat.decider) + ",\"after\":" + number(seat.team.after(here)) + ",\"you\":" + number(static_cast<int>(you)) + ",\"people\":[";
+    for (size_t p = 0; p < seat.people.size(); ++p) out += (p ? "," : "") + std::string("{\"name\":") + quote(Utf8(seat.people[p].name)) + ",\"here\":" + (here[p] ? "1}" : "0}");
+    return out + "]}";
+}
+
+// After anything that may change who decides.
+void TellTeam(int i) {
+    Seat& seat = g_seats[static_cast<size_t>(i)];
+    const int decider = DeciderOf(seat);
+    const bool changed = std::exchange(seat.decider, decider) != decider;
+    if (changed) g_asks[static_cast<size_t>(i)].hint.clear();
+    for (size_t p = 0; p < seat.people.size(); ++p) {
+        Person& person = seat.people[p];
+        if (person.phone < 0) continue;
+        if (std::string team = TeamOf(seat, p); team != person.team && (seat.people.size() > 1 || !person.team.empty())) {
+            Tell(person.phone, team);
+            person.team = std::move(team);
+        }
+        if (changed && seat.people.size() > 1) SendAsk(i, p);
+    }
 }
 
 void Sit(int phone, const party::Message& message) {
-    const int wanted = message.number("seat") - 1;
+    int wanted = message.number("seat") - 1;
     const std::string key = message.text("key");
-    if (key.size() < 16 || key.size() > 64 || SeatOf(phone) != nullptr || g_sits[phone] >= 10) return;
+    if (key.size() < 16 || key.size() > 64 || WhoHas(phone).seat >= 0 || g_sits[phone] >= 10) return;
+    Who who = Find(key, &Person::key);
+    const bool back = who.seat >= 0;
     // The page checks the name too, but anyone can send anything. Without a name the player is called like the character.
     const party::Name name = party::checkName(message.text("name"));
-    const bool taken = !name.text.empty() && std::ranges::any_of(g_seats, [&](const Seat& seat) { return seat.key != key && party::sameName(seat.name, name.text); });
-    const bool known = std::ranges::find(g_seats, key, &Seat::key) != g_seats.end();
-    if (!known && !g_newPhones) return TellSeats(phone);
-    if (!known && (taken || name.problem == party::NameProblem::Long || name.problem == party::NameProblem::Letter))
+    const bool taken = IsTaken(name.text, who.seat, who.person);
+    if (!back && !g_newPhones) return TellSeats(phone);
+    if (!back && (taken || name.problem == party::NameProblem::Long || name.problem == party::NameProblem::Letter))
         return Tell(phone, taken ? "{\"t\":\"name\",\"problem\":\"taken\"}" : "{\"t\":\"name\",\"problem\":\"wrong\"}");
     // A page that comes back gets its seat again, whatever it asks for. The old connection may not have ended yet.
-    for (int i = 0; i < kSeats; ++i) {
-        Seat& seat = g_seats[i];
-        const bool back = seat.key == key;
-        if (!back && !(i == wanted && IsFree(i) && std::ranges::find(g_seats, key, &Seat::key) == g_seats.end())) continue;
-        if (seat.phone >= 0) Tell(seat.phone, "{\"t\":\"gone\"}");    // the page is open twice
-        ++g_sits[phone];
-        const int character = back ? seat.character : -1;
-        seat = {.name = taken || name.text.empty() ? seat.name : name.text};
-        seat.key = key;
-        seat.phone = phone;
-        seat.character = character;
-        if (message.number("art") == 1) seat.pictures = Art().size();    // a page that only lost its connection has them still
-        Tell(phone, "{\"t\":\"seated\",\"seat\":" + std::to_string(i + 1) + '}');
-        g_asks[static_cast<size_t>(i)] = {};    // asked again, as the new page doesn't know
-        RT_LOG(RT_TAG_RUNTIME) << "Party mode: a phone plays with controller " << i + 1 << std::endl;
-        TellAllSeats();
-        return;
+    if (!back) {
+        if (g_vote) wanted = party::smallestTeam(Teams(), std::random_device{}());    // nobody chooses
+        if (wanted < 0 || wanted >= kSeats) return TellSeats(phone);
+        const bool team = g_vote ? !IsFree(wanted) : message.number("team") == 1;
+        who = {wanted, team ? RoomInTeam(wanted) : IsFree(wanted) ? 0 : -1};
+        if (who.person < 0) return TellSeats(phone);
+        std::vector<Person>& people = g_seats[static_cast<size_t>(wanted)].people;
+        if (!team) {    // without a name the player keeps the old one
+            std::u16string old = name.text.empty() ? NameOf(g_seats[static_cast<size_t>(wanted)]) : std::u16string();
+            g_seats[static_cast<size_t>(wanted)] = {};
+            g_seats[static_cast<size_t>(wanted)].name = std::move(old);
+        }
+        if (static_cast<size_t>(who.person) == people.size()) people.emplace_back();
+        people[static_cast<size_t>(who.person)] = {};
+    }
+    Seat& seat = g_seats[static_cast<size_t>(who.seat)];
+    Person& person = seat.people[static_cast<size_t>(who.person)];
+    if (person.phone >= 0) Tell(person.phone, "{\"t\":\"gone\"}");    // the page is open twice
+    ++g_sits[phone];
+    g_poll.votes.erase(phone);    // a player now
+    person = {.name = taken || name.text.empty() ? person.name : name.text, .key = key, .phone = phone};
+    if (!back && g_vote) {
+        const std::u16string called = party::checkName(FsGameMenu::Words("Team ", "Équipe ", "Equipo ") + std::to_string(who.seat + 1)).text;
+        if (seat.name.empty() && !IsTaken(called, who.seat, -1)) seat.name = called;
+        // One line at a time, when many come at once.
+        static uint32_t shown = 0;
+        if (const int player = PlayerOf(who.seat); player >= 0 && !person.name.empty() && (shown == 0 || g_frame - shown > 60 * 8)) shown = g_frame, ShowLine(Utf8(NameOf(seat)), Utf8(person.name) + FsGameMenu::Words(" joins the team", " rejoint l'équipe", " entra en el equipo"), player);
+    }
+    if (message.number("art") == 1) person.pictures = Art().size();    // a page that only lost its connection has them still
+    Tell(phone, "{\"t\":\"seated\",\"seat\":" + std::to_string(who.seat + 1) + '}');
+    if (seat.people.size() == 1) g_asks[static_cast<size_t>(who.seat)] = {};    // asked again, as the new page doesn't know
+    const int before = seat.decider;
+    TellTeam(who.seat);
+    if (seat.people.size() > 1 && seat.decider == before) SendAsk(who.seat, static_cast<size_t>(who.person));
+    RT_LOG(RT_TAG_RUNTIME) << "Party mode: a phone plays with controller " << who.seat + 1 << (seat.people.size() > 1 ? ", in a team" : "") << std::endl;
+    TellAllSeats();
+}
+
+// Somebody gives up their place. The others on the seat go on.
+void Leave(const Who& who) {
+    Seat& seat = g_seats[static_cast<size_t>(who.seat)];
+    const int phone = seat.people[static_cast<size_t>(who.person)].phone;
+    if (seat.people.size() == 1) {
+        seat = {};
+    } else {
+        seat.people.erase(seat.people.begin() + who.person);
+        seat.team.left(who.person);
+        if (seat.people.size() == 1 && !g_vote) seat.name.clear();    // a team no more
+        g_asks[static_cast<size_t>(who.seat)].votes.erase(phone);
+        seat.decider = party::Team::kNobody;    // the numbers mean others now
+        TellTeam(who.seat);
+        if (seat.people.size() == 1) SendAsk(who.seat, 0);    // it may have said that the other one decides
     }
     TellSeats(phone);
+    SendPoll(phone);
+    TellAllSeats();
 }
 
 // Who sets up the match: the first player with a phone.
 int Lead() {
-    const auto found = std::ranges::find_if(g_seats, [](const Seat& seat) { return seat.phone >= 0; });
+    const auto found = std::ranges::find_if(g_seats, [](const Seat& seat) { return PhonesAt(seat) > 0; });
     return found == g_seats.end() ? -1 : static_cast<int>(found - g_seats.begin());
 }
 
@@ -381,7 +688,7 @@ FsPartySetup::Players SetupPlayers() {
     const std::array<bool, kSeats> here = FsPartyJoin::Here();
     for (size_t i = 0; i < players.size(); ++i) {
         const Seat& seat = g_seats[i];
-        players[i] = {(!seat.key.empty() && seat.phone >= 0) || here[i], Utf8(seat.name), seat.character};
+        players[i] = {PhonesAt(seat) > 0 || here[i], Utf8(NameOf(seat)), seat.character};
     }
     return players;
 }
@@ -391,21 +698,40 @@ void Heard(int phone, const std::string& text) {
     if (!message) return;
     const std::string kind = message->text("t");
     if (kind == "sit") return Sit(phone, *message);
-    Seat* seat = SeatOf(phone);
-    if (seat == nullptr) return;
-    const int number = static_cast<int>(seat - g_seats.data());
+    const Who who = WhoHas(phone);
+    if (who.seat < 0) return kind == "vote" ? Vote(phone, *message) : void();
+    const int number = who.seat;
+    Seat* const seat = &g_seats[static_cast<size_t>(number)];
+    Person& person = seat->people[static_cast<size_t>(who.person)];
+    const bool decides = seat->decider == party::Team::kEverybody || seat->decider == who.person;
     // The page shows that the game got a tap, and connects again when this doesn't come.
     if (const int n = message->number("n"); n >= 0) Tell(phone, "{\"t\":\"got\",\"n\":" + std::to_string(n) + '}');
     if (kind == "pick") {
         // Only the choice this player is being asked about now, once.
         const int pick = message->number("pick");
         Ask& ask = g_asks[static_cast<size_t>(number)];
-        if (ask.id != 0 && message->number("id") == ask.id && ask.answered == 0 && ask.pick < 0 && pick >= 0 && static_cast<size_t>(pick) < ask.choices) {
+        if (ask.id == 0 || message->number("id") != ask.id || ask.answered != 0 || ask.pick >= 0 || pick < 0 || static_cast<size_t>(pick) >= ask.choices) return;
+        const int amount = message->number("amount", 0);
+        const auto says = [&](const char* what) {
+            return std::string("{\"t\":") + quote(what) + ",\"id\":" + std::to_string(ask.id) + ",\"who\":" + quote(Utf8(person.name)) + ",\"pick\":" + std::to_string(pick) + ",\"amount\":" + std::to_string(amount) + '}';
+        };
+        if (Votes(*seat, ask)) {    // can be changed until the votes are counted, in Answer
+            if (!ask.on[static_cast<size_t>(pick)]) return;    // it would count as somebody who has voted
+            if (ask.votes.empty()) ask.until = std::chrono::steady_clock::now() + std::chrono::seconds(g_vote->seconds);
+            ask.votes[phone] = {pick, amount};
+            ask.news = true;
+        } else if (decides) {
             ask.pick = pick;
-            ask.amount = message->number("amount", 0);
+            ask.amount = amount;
+            if (!ask.pad) TellSeat(*seat, says("decided"), who.person);
+        } else if (!ask.pad && seat->decider >= 0) {
+            ask.hint = says("hint");
+            Tell(seat->people[static_cast<size_t>(seat->decider)].phone, ask.hint);
         }
     } else if (kind == "tap") {
-        if (InMatch() && g_waitingFor >= 0 && g_waitingFor != number) return;    // somebody else is playing
+        if (InMatch() && ((g_waitingFor >= 0 && g_waitingFor != number) || !decides)) return;    // somebody else is playing
+        // Where teams vote, no button may go around the vote.
+        if (const Ask& ask = g_asks[static_cast<size_t>(number)]; g_vote && InMatch() && (ask.id == 0 || (ask.choices > 1 && !ask.pad))) return;
         static constexpr std::array<std::pair<const char*, uint32_t>, 10> kButtons = {{{"up", 0x8}, {"down", 0x4}, {"left", 0x1}, {"right", 0x2},
             {"a", FsInput::kA}, {"b", FsInput::kB}, {"1", FsInput::kOne}, {"2", FsInput::kTwo}, {"plus", FsInput::kPlus}, {"minus", FsInput::kMinus}}};
         const std::string name = message->text("k");
@@ -413,10 +739,12 @@ void Heard(int phone, const std::string& text) {
             if (name == known && seat->taps.size() < 4) seat->taps.push_back(button);
         // With friends / Play alone wants two at once.
         if (name == "friends" && seat->taps.size() < 4) seat->taps.push_back(FsInput::kOne | FsInput::kB);
+    } else if (kind == "back") {
+        if (const int player = StandInOf(number); player >= 0) FsSeats::TakeBack(player);    // from "Out for lunch"
     } else if (kind == "set") {
         const std::string what = message->text("what");
         const int value = message->number("value");
-        seat->shown.clear();    // the page shows the choice already, so it must hear when it wasn't taken
+        person.shown.clear();    // the page shows the choice already, so it must hear when it wasn't taken
         const bool taken = value >= 0 && std::ranges::any_of(g_seats, [&](const Seat& other) { return &other != seat && other.character == value; });
         if (what != "character") {
             if (number == Lead()) FsPartySetup::Set(what, value);
@@ -424,14 +752,27 @@ void Heard(int phone, const std::string& text) {
             seat->character = value;
         }
     } else if (kind == "begin" && number == Lead()) {
-        seat->shown.clear();
+        person.shown.clear();
         FsPartySetup::Begin();
     } else if (kind == "start" && number == Lead()) {
         FsPartySetup::Start();
+    } else if (kind == "team" && seat->people.size() > 1) {
+        const party::Name name = party::checkName(message->text("name"));
+        const bool taken = IsTaken(name.text, number, -1);
+        if (taken || name.problem == party::NameProblem::Long || name.problem == party::NameProblem::Letter) {
+            Tell(phone, taken ? "{\"t\":\"name\",\"problem\":\"taken\"}" : "{\"t\":\"name\",\"problem\":\"wrong\"}");
+        } else {
+            seat->name = name.text;
+            TellAllSeats();
+        }
+        if (const int how = message->number("how"); how >= 0 && how <= static_cast<int>(party::Deciding::Captain)) seat->team.choose(static_cast<party::Deciding>(how));
+        TellTeam(number);
+    } else if (kind == "captain" && seat->people.size() > 1 && seat->team.captain() == who.person) {
+        const int next = message->number("person");
+        if (next >= 0 && static_cast<size_t>(next) < seat->people.size()) seat->team.promote(next);
+        TellTeam(number);
     } else if (kind == "leave") {
-        const Seat old = std::exchange(*seat, {});
-        TellSeats(old.phone);
-        TellAllSeats();
+        Leave(who);
     }
 }
 
@@ -453,6 +794,9 @@ std::string Mine(int player) {
                       ",\"mine\":" + (current == player ? "true" : "false");
     const auto add = [&](const char* name, int value) { out += std::string(",\"") + name + "\":" + std::to_string(value); };
     add("player", player + 1);
+    // Out for lunch, or conceded. Not when only this turn's time is up.
+    if (FsSeats::Who(player) == FsSeats::Plays::Conceded) add("conceded", 1);
+    else if (FsSeats::Who(player) == FsSeats::Plays::StandIn && !FsSeats::TimeIsUp(player)) add("lunch", 1);
     if (const uint32_t info = PlayerInfo(player); info != 0) add("character", Memory::Read8(info + 0x40));
     add("cash", ReadInt(at + 0x408));
     add("worth", ReadInt(at + 0x4B0));
@@ -622,7 +966,9 @@ constexpr uint32_t kMenuWindow = 0x801EBC6C, kWalk = 0x8018F280, kDice = 0x800EB
                    kArcadeOk = 0x800C9C84, kBlocks = 0x800F3DFC, kSlimes = 0x80152370, kDarts = 0x8013E17C;
 // In these two the game takes the commands of the arcade games, see Game::GameInputHuman::getInputProc.
 bool IsArcade(int mode) { return mode == 0x7B || mode == 0x7C; }
-constexpr int kTurnMenu = 4, kStopHere = 9;    // Game::EN_PROGRESS_MODE while the game asks "Stop here?"
+constexpr int kTurnMenu = 4, kStopHere = 9, kOtherMenu = 0x5F;    // Game::EN_PROGRESS_MODE while the game asks "Stop here?"
+// What the lines of "Other" do: quick save, which also leaves the match, quit, and concede, which fs_seats.cpp adds.
+bool LeavesMatch(uint32_t line) { return line == 5 || line == 6 || line == 0x100; }
 
 bool IsOpen(const Part& part) { return part.screen != 0 && g_frame - part.frame <= 2; }
 
@@ -660,7 +1006,9 @@ std::vector<int> SquaresToPick(CpuContext* ctx, uint32_t ui, bool& looking) {
         const uint32_t tile = FsGuest::Call(ctx, 0x8007C598, {map, static_cast<uint32_t>(i)});                       // GameTileMap::GetTile
         if (tile != 0 && FsGuest::Call(ctx, 0x800E8D78, {proc, tile, 0}) != 0) squares.push_back(i);                // checkPlaceFlag
     }
-    looking = squares.empty() || static_cast<int>(squares.size()) == all;
+    // Any square will do for a warp in the arcade too, and that is a choice.
+    constexpr int kPicksSquare = 0x79;
+    looking = squares.empty() || (static_cast<int>(squares.size()) == all && ReadInt(Memory::Read32(kProgress) + 0x38) != kPicksSquare);
     return squares;
 }
 
@@ -718,7 +1066,8 @@ Offer OfferOf(CpuContext* ctx, uint32_t ui, uint32_t screen) {
         const std::vector<int> squares = SquaresToPick(ctx, ui, looking);
         Offer offer{looking ? "look" : "squares", {}, g_menu.text, {}, {}};
         if (!looking)
-            for (const int square : squares) offer.choices.push_back({MatchLog::NameOfSquare(square), Describe(square, player), true, ArtOfSquare(square)});
+            // A phone takes 16 KB at a time, so the largest boards go without the details.
+            for (const int square : squares) offer.choices.push_back({MatchLog::NameOfSquare(square), squares.size() > 90 ? "" : Describe(square, player), true, ArtOfSquare(square)});
         offer.choices.push_back({"Back", {}, true});
         return offer;
     }
@@ -837,6 +1186,20 @@ bool GoOn(CpuContext* ctx, uint32_t ui, uint32_t screen) {
         select(g_doing.value);
         return true;
     }
+    if (screen == kNumber && g_doing.screen == kNumber) {
+        // The cursor goes to the first digit that differs, which then turns, as with the buttons. The match log and its
+        // replay only know these steps, not the amount. The next digit has its turn in the next frame.
+        int wanted[8]{}, value = g_doing.value;
+        const int count = std::clamp(ReadInt(owner + 0x5C), 0, 8);
+        for (int i = 0; i < count; ++i, value /= 10) wanted[i] = value % 10;
+        for (int i = count; i-- > 0;) {
+            const int shown = Memory::Read8(owner + 0x68 + static_cast<uint32_t>(i));
+            if (shown == wanted[i]) continue;
+            FsGuest::Call(ctx, 0x80096E88, {ui, static_cast<uint32_t>(i - ReadInt(owner + 0x58)), static_cast<uint32_t>(wanted[i] - shown)});    // SetProcSelect
+            return true;
+        }
+        return false;    // the other screen has the OK
+    }
     const bool ok = screen == kStock || screen == kDeal || screen == kOkOnly || screen == kOkCancel;
     if (g_doing.screen == kDistricts && ok && IsOpen(g_districts)) return ReadInt(g_districts.screen + 0xAF0) == g_doing.value && done(0);
     if (g_doing.screen == kNumber && ok && IsOpen(g_number)) return NumberIn(g_number.screen) == g_doing.value && done(0);
@@ -919,16 +1282,17 @@ void Give(CpuContext* ctx, uint32_t ui, uint32_t screen, int seat, const Ask& as
 
 void StopAsking(int seat) {
     Ask& ask = g_asks[static_cast<size_t>(seat)];
-    if (ask.id != 0) Tell(g_seats[static_cast<size_t>(seat)].phone, "{\"t\":\"wait\"}");
+    if (ask.id != 0) TellSeat(g_seats[static_cast<size_t>(seat)], "{\"t\":\"wait\"}");
     if (!g_said.empty() && ask.body.find(quote(g_said)) != std::string::npos) g_said.clear();    // read
     ask = {};
 }
 
-bool Away(const Seat& seat) { return !seat.key.empty() && seat.phone < 0; }
+bool Away(const Seat& seat) { return !seat.people.empty() && PhonesAt(seat) == 0; }
 
 void Close() {
     g_room.reset();
     g_phones.clear();
+    g_poll.votes.clear();    // the pages vote again when they are back
     g_sits.clear();
     g_newPhones = true;
     g_seats = {};
@@ -953,6 +1317,7 @@ std::string NewKey() {
 void Open() {
     g_retry = 0;
     g_phones.clear();
+    g_poll.votes.clear();    // the pages vote again when they are back
     g_sits.clear();
     const std::string server = FsOnline::Connect();
     g_room.reset();
@@ -986,14 +1351,21 @@ void Listen() {
         case Type::PhoneJoined:
             g_phones.insert(event.player);
             TellSeats(event.player);
+            SendPoll(event.player);
             break;
         case Type::PhoneLeft:
             g_phones.erase(event.player);
             g_sits.erase(event.player);
-            if (Seat* seat = SeatOf(event.player); seat != nullptr) {
-                seat->phone = -1;
-                seat->lost = g_frame;
-                seat->taps.clear();
+            g_poll.votes.erase(event.player);
+            if (const Who who = WhoHas(event.player); who.seat >= 0) {
+                Seat& seat = g_seats[static_cast<size_t>(who.seat)];
+                Person& person = seat.people[static_cast<size_t>(who.person)];
+                person.phone = -1;
+                person.lost = g_frame;
+                seat.taps.clear();
+                Ask& ask = g_asks[static_cast<size_t>(who.seat)];
+                ask.news |= ask.votes.erase(event.player) > 0;
+                TellTeam(who.seat);
                 TellAllSeats();
             }
             break;
@@ -1007,15 +1379,56 @@ void Listen() {
             // At once at first, then slower: the relay takes 10 tries a minute.
             g_retry = g_frame + (g_tries == 0 ? 30 : g_tries < 3 ? 240 : 600);
             ++g_tries;
-            for (Seat& seat : g_seats) {
-                seat.phone = -1;
-                seat.lost = g_frame;
-            }
+            for (Seat& seat : g_seats)
+                for (Person& person : seat.people) {
+                    person.phone = -1;
+                    person.lost = g_frame;
+                }
             break;
         default: break;
         }
     }
     if (g_retry != 0 && g_frame > g_retry) Open();
+}
+
+// As a turn begins, a team may pass the decisions on, and the big screen says to whom.
+void NoteTurn() {
+    constexpr int kTurnBegins = 3;
+    constexpr uint32_t kTurnCount = FsGuest::kBoard + 0x53FC;
+    static std::pair<int, int> last{-1, -1};    // the turn's number, and whose it is
+    if (!InMatch()) {
+        if (std::exchange(last, {-1, -1}).first >= 0)
+            for (Seat& seat : g_seats) seat.team.matchBegins();
+        return;
+    }
+    const int mode = ReadInt(Memory::Read32(kProgress) + 0x38);
+    const std::pair now{ReadInt(kTurnCount), ReadInt(FsGuest::kCurrentPlayer)};
+    if ((mode != kTurnBegins && mode != kTurnMenu) || now == last) return;
+    last = now;
+    for (int i = 0; i < kSeats; ++i) {
+        Seat& seat = g_seats[i];
+        if (seat.people.empty() || PlayerOf(i) != now.second) continue;
+        seat.team.turnBegins(Here(seat));
+        TellTeam(i);
+        if (Votes(seat) || seat.team.how() != party::Deciding::Turns || PhonesAt(seat) < 2 || seat.decider < 0) continue;
+        const std::string who = Utf8(seat.people[static_cast<size_t>(seat.decider)].name);
+        if (!who.empty()) ShowLine(MatchLog::PlayerName(now.second), who + FsGameMenu::Words(" decides this turn", " décide ce tour", " decide este turno"), now.second);
+    }
+}
+
+// A mod may come and go at any time. People keep their places.
+void NoteVoting() {
+    const scripting::Host* const mods = FsMods::RunningMods();
+    const auto now = mods ? mods->teamVote() : std::nullopt;
+    if (now == g_vote) return;
+    g_vote = now;
+    for (int i = 0; i < kSeats; ++i) {
+        g_seats[i].decider = party::Team::kNobody;    // so that everybody is asked again
+        g_asks[i].votes.clear();
+        g_asks[i].news = false;
+        TellTeam(i);
+    }
+    TellAllSeats();
 }
 
 } // namespace
@@ -1026,7 +1439,11 @@ void EveryFrame(CpuContext* ctx) {
     if (test && !g_room) Open();
     const bool toggles = FsInput::TakePhoneCode();
     if (!g_room) return;
+    const struct Flush { ~Flush() { if (g_room) g_room->flush(); } } flush;
+    NoteVoting();
     Listen();
+    NoteTurn();
+    NotePoll();
     const FsPartySetup::Players players = SetupPlayers();
     FsPartySetup::EveryFrame(ctx, players);
     for (int i = 0; i < kSeats; ++i)
@@ -1039,50 +1456,61 @@ void EveryFrame(CpuContext* ctx) {
     else if (toggles && InMatch() && FsPartyJoin::WithFriends()) ShowCode(!ShowsCode());
     static bool played = false;      // since the menus were there
     played = InMatch() || (played && Memory::Read32(0x80817DC4u) == 0);
+    if (g_frame % 12 == 0) TellVotes();
     if (g_frame % 6 != 0) return;
     WriteNames(ctx);
     for (int i = 0; i < kSeats; ++i) {
         Seat& seat = g_seats[i];
-        if (seat.phone < 0 || g_room->busy(20)) continue;
-        // Slowly, because a room only takes so many messages from the game.
-        if (seat.pictures < Art().size() && !g_room->busy(60)) {
-            for (int two = 0; two < 2 && seat.pictures < Art().size(); ++two) Tell(seat.phone, Art()[seat.pictures++]);
-            if (seat.pictures == Art().size()) Tell(seat.phone, "{\"t\":\"art\"}");
-        }
-        if (std::string setup = "{\"t\":\"setup\"" + FsPartySetup::Describe(i, i == Lead(), players) + '}'; setup != seat.shown) {
-            Tell(seat.phone, setup);
-            seat.shown = std::move(setup);
-        }
-        int version = 0;
-        const std::vector<std::string>& boards = FsPartySetup::CustomBoardNames(&version);
-        if (seat.boardsVersion != version) seat.boards = 0, seat.boardsVersion = version;
-        if (i == Lead() && seat.boards < boards.size() && FsPartySetup::Now() == FsPartySetup::Stage::Menus) Tell(seat.phone, boards[seat.boards++]);
-        const int player = PlayerOf(i);
+        if (PhonesAt(seat) == 0) continue;
+        const int plays = PlayerOf(i), player = plays >= 0 ? plays : StandInOf(i);
         // Outside a match player 1 goes through the menus, but with friends everybody chooses their own character.
         const uint32_t menus = Memory::Read32(0x80817DC4u);
         const bool choosing = menus != 0 && ReadInt(menus + 0x2A8) == 36;
-        std::string mine = player >= 0 ? Mine(player) : choosing ? "{\"t\":\"me\",\"choosing\":true}" : menus == 0 ? played ? "{\"t\":\"me\",\"over\":true}" : "{\"t\":\"me\",\"loading\":true}" : "{\"t\":\"me\"}";
-        if (mine != seat.told) {
-            Tell(seat.phone, mine);
-            seat.told = std::move(mine);
-        }
+        const std::string mine = player >= 0 ? Mine(player) : choosing ? "{\"t\":\"me\",\"choosing\":true}" : menus == 0 ? played ? "{\"t\":\"me\",\"over\":true}" : "{\"t\":\"me\",\"loading\":true}" : "{\"t\":\"me\"}";
+        const std::string setup = "{\"t\":\"setup\"" + FsPartySetup::Describe(i, i == Lead(), players) + '}';
         // The page counts by itself, so it only hears when the clock starts, stands still or is another one.
         const auto clock = OnlineTimer::Now();
-        std::string about = !clock ? "" : ",\"name\":" + quote(clock->name) + ",\"mine\":" + (clock->seat == player ? "true" : "false") + ",\"runs\":" +
-                                              (clock->runs ? "true" : "false") + ",\"up\":" + (clock->up ? "true" : "false") + ",\"extra\":" + std::to_string(clock->extra);
-        if (about == seat.clock) continue;
-        Tell(seat.phone, "{\"t\":\"clock\"" + about + (clock ? ",\"left\":" + std::to_string(static_cast<int>(clock->left * 10)) : "") + '}');
-        seat.clock = std::move(about);
+        const std::string about = !clock ? "" : ",\"name\":" + quote(clock->name) + ",\"mine\":" + (clock->seat == player ? "true" : "false") + ",\"runs\":" +
+                                                    (clock->runs ? "true" : "false") + ",\"up\":" + (clock->up ? "true" : "false") + ",\"extra\":" + std::to_string(clock->extra);
+        for (Person& person : seat.people) {
+            if (person.phone < 0 || g_room->busy(20)) continue;
+            // Slowly, because a room only takes so many messages from the game.
+            // Nor are they for hundreds: the page has drawings of its own.
+            if (person.pictures < Art().size() && g_phones.size() <= kPicturesFor && !g_room->busy(60)) {
+                for (int two = 0; two < 2 && person.pictures < Art().size(); ++two) Tell(person.phone, Art()[person.pictures++]);
+                if (person.pictures == Art().size()) Tell(person.phone, "{\"t\":\"art\"}");
+            }
+            if (setup != person.shown) Tell(person.phone, person.shown = setup);
+            int version = 0;
+            const std::vector<std::string>& boards = FsPartySetup::CustomBoardNames(&version);
+            if (person.boardsVersion != version) person.boards = 0, person.boardsVersion = version;
+            if (i == Lead() && person.boards < boards.size() && FsPartySetup::Now() == FsPartySetup::Stage::Menus) Tell(person.phone, boards[person.boards++]);
+            if (mine != person.told) Tell(person.phone, person.told = mine);
+            if (about == person.clock) continue;
+            Tell(person.phone, "{\"t\":\"clock\"" + about + (clock ? ",\"left\":" + std::to_string(static_cast<int>(clock->left * 10)) : "") + '}');
+            person.clock = about;
+        }
     }
 }
 
 bool On() { return static_cast<bool>(g_room); }
-bool PhonePlays(int player) {
+int PhonesOf(int player) {
     for (int i = 0; g_room && i < kSeats; ++i)
-        if (g_seats[i].phone >= 0 && PlayerOf(i) == player) return true;
-    return false;
+        if (const int phones = PhonesAt(g_seats[i]); phones > 0 && PlayerOf(i) == player) return phones;
+    return 0;
 }
-bool Holds(int controller) { return g_room && !g_seats[controller].key.empty(); }
+int Audience() { return static_cast<int>(std::ranges::count_if(g_phones, [](int phone) { return WhoHas(phone).seat < 0; })); }
+FsAudience::Votes CountVotes(uint32_t number) {
+    FsAudience::Votes votes{};
+    if (number == g_poll.number)
+        for (const auto& [phone, pick] : g_poll.votes) ++votes[static_cast<size_t>(pick)];
+    return votes;
+}
+void TellAudience(const std::string& chosen, int votes) {
+    for (const int phone : g_phones)
+        if (WhoHas(phone).seat < 0) Tell(phone, "{\"t\":\"poll\",\"chosen\":" + quote(chosen) + ",\"votes\":" + std::to_string(votes) + '}');
+}
+bool Holds(int controller) { return g_room && !g_seats[controller].people.empty(); }
 
 uint32_t Buttons(int controller) {
     constexpr int kPressed = 4, kGap = 3;
@@ -1102,10 +1530,10 @@ bool Answer(CpuContext* ctx, uint32_t ui) {
     const uint32_t input = Memory::Read32(ui + 4);
     if (input == 0 || Memory::Read32(input) != kHumanInput) return false;
     const int seat = ReadInt(input + 0x2C);
-    if (seat < 0 || seat >= kSeats || g_seats[seat].key.empty()) return false;
+    if (seat < 0 || seat >= kSeats || g_seats[seat].people.empty()) return false;
     g_waitingFor = seat;
     g_waitingSince = g_frame;
-    if (g_seats[seat].phone < 0) return false;
+    if (Away(g_seats[seat])) return false;
 
     const FsGuest::Stack stack(ctx, 0x20);
     uint32_t screen = Memory::Read32(Memory::Read32(ui) + 0x10);
@@ -1123,7 +1551,12 @@ bool Answer(CpuContext* ctx, uint32_t ui) {
         g_doing = {kDice, seat, 0, g_frame + 60};
         return GoOn(ctx, ui, screen);
     }
-    const Offer offer = OfferOf(ctx, ui, screen);
+    Offer offer = OfferOf(ctx, ui, screen);
+    if (g_vote && screen == kMenuWindow && mode == kOtherMenu) {    // only whoever is at the computer ends a match for everybody
+        const uint32_t menu = Memory::Read32(ui + 0x40);
+        for (int i = 0; i < std::clamp(ReadInt(menu + 0x178), 0, static_cast<int>(offer.choices.size())); ++i)
+            if (LeavesMatch(Memory::Read32(menu + 0x124 + static_cast<uint32_t>(i) * 4))) offer.choices[static_cast<size_t>(i)].on = false;
+    }
     if (screen == kMenuWindow && mode == kStopHere && g_arrived != 0 && g_frame - g_arrived < 300 && offer.choices.size() >= 2) {
         Ok(ctx, ui, ReadInt(Memory::Read32(ui + 0x40) + 0x124));    // the player chose this stop on the phone already
         return true;
@@ -1152,14 +1585,18 @@ bool Answer(CpuContext* ctx, uint32_t ui) {
     const bool same = ask.id != 0 && ask.screen == screen && ask.body == body && (ask.mode == mode || ask.answered != 0);
     if (!same || (ask.answered != 0 && g_frame - ask.answered > 40)) {
         ask = {++g_lastId, screen, mode, std::move(body), offer.choices.size()};
+        for (const Choice& choice : offer.choices) ask.on.push_back(choice.on);
         ask.fresh = g_frame;
+        ask.pad = offer.kind == "pad";
+        if (g_vote && ask.choices > 1 && !ask.pad) g_seats[seat].taps.clear();    // from the screen before
     }
     // Screens fill themselves in over a few frames, and some are gone again at once.
     if (ask.fresh != 0 && g_frame - ask.fresh >= 8) {
         ask.fresh = 0;
-        Tell(g_seats[seat].phone, "{\"t\":\"ask\",\"id\":" + std::to_string(ask.id) + ask.body);
+        for (size_t p = 0; p < g_seats[seat].people.size(); ++p) SendAsk(seat, p);
     }
     ask.seen = g_frame;
+    if (!ask.votes.empty() && ask.pick < 0) CountTeam(g_seats[seat], ask, offer.choices);
     if (ask.pick < 0 || ask.answered != 0) return false;
     ask.answered = g_frame;
     if (!offer.choices[static_cast<size_t>(ask.pick)].on) return false;
@@ -1167,12 +1604,6 @@ bool Answer(CpuContext* ctx, uint32_t ui) {
     Give(ctx, ui, screen, seat, ask, offer.choices.size());
     if (offer.kind == "pad") ask.pick = -1, ask.answered = 0;    // ready for the next press
     return true;
-}
-
-void BeforeNumber(uint32_t screen) {
-    if (g_doing.screen != kNumber || !IsOpen(g_number) || screen != g_number.screen) return;
-    int value = g_doing.value;
-    for (int i = 0; i < std::clamp(ReadInt(screen + 0x5C), 0, 8); ++i, value /= 10) Memory::Write8(screen + 0x68 + static_cast<uint32_t>(i), static_cast<uint8_t>(value % 10));
 }
 
 void OpenRoom() { if (!g_room) Open(); }
@@ -1187,10 +1618,11 @@ void RemovePhone(int controller) {
     using FsGameMenu::Words;
     if (!Holds(controller)) return;
     const std::string name = Look().places[static_cast<size_t>(controller)].name;
-    const int phone = std::exchange(g_seats[controller], {}).phone;
-    Tell(phone, "{\"t\":\"gone\"}");
+    const Seat old = std::exchange(g_seats[controller], {});
+    TellSeat(old, "{\"t\":\"gone\"}");
     LetNewPhones(false);
-    if (InMatch()) ShowLine(name, Words("The phone was removed. The keyboard plays now.", "Le téléphone a été retiré. Le clavier joue maintenant.", "Se quitó el móvil. Ahora juega el teclado."));
+    if (InMatch() && old.people.size() > 1) ShowLine(name, Words("The phones were removed. The keyboard plays now.", "Les téléphones ont été retirés. Le clavier joue maintenant.", "Se quitaron los móviles. Ahora juega el teclado."));
+    else if (InMatch()) ShowLine(name, Words("The phone was removed. The keyboard plays now.", "Le téléphone a été retiré. Le clavier joue maintenant.", "Se quitó el móvil. Ahora juega el teclado."));
 }
 
 Room Look() {
@@ -1205,7 +1637,8 @@ Room Look() {
     while (room.address.ends_with('/')) room.address.pop_back();
     for (size_t i = 0; i < g_seats.size(); ++i) {
         const Seat& seat = g_seats[i];
-        room.places[i] = {!seat.key.empty(), Away(seat), seat.name.empty() ? "Player " + std::to_string(i + 1) : Utf8(seat.name)};
+        room.places[i] = {!seat.people.empty(), Away(seat), NameOf(seat).empty() ? "Player " + std::to_string(i + 1) : Utf8(NameOf(seat)), PhonesAt(seat), {}};
+        for (const Person& person : seat.people) room.places[i].people.push_back(Utf8(person.name));
     }
     return room;
 }
@@ -1225,9 +1658,9 @@ void DrawSettings() {
         Seat& seat = g_seats[i];
         ImGui::PushID(i);
         ImGui::AlignTextToFramePadding();
-        const bool held = seat.key.empty() && FsPartyJoin::Holds(i);
-        ImGui::Text("Player %d: %s", i + 1, held ? "the keyboard or a controller" : seat.key.empty() ? "no phone" : seat.phone < 0 ? "the phone is away; the keyboard plays for it" : "a phone");
-        if (!seat.key.empty()) {
+        const bool held = seat.people.empty() && FsPartyJoin::Holds(i);
+        ImGui::Text("Player %d: %s", i + 1, held ? "the keyboard or a controller" : seat.people.empty() ? "no phone" : Away(seat) ? "the phone is away; the keyboard plays for it" : PhonesAt(seat) > 1 ? ("a team with " + std::to_string(PhonesAt(seat)) + " phones").c_str() : "a phone");
+        if (!seat.people.empty()) {
             ImGui::SameLine();
             if (ImGui::SmallButton("Remove")) RemovePhone(i);
         }

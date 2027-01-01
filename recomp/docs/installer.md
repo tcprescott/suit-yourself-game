@@ -26,9 +26,9 @@ If something goes wrong, send `setup.log`. It has names of files and folders in 
 On GitHub: Actions > Installers > Run workflow. To release what was tried, run Actions > Release draft with the numbers of
 those runs: it makes a draft with the files, which nobody else sees until you publish it. By hand:
 
-    installer/build.sh windows-x64 0.2.0 WORKDIR     # on Linux
-    installer/build.sh linux-x64 0.2.0 WORKDIR       # on Linux; use an old one, because it won't run on older ones
-    installer/build.sh macos-arm64 0.2.0 WORKDIR     # on a Mac with Xcode's command line tools
+    installer/build.sh windows-x64 0.3.0 WORKDIR     # on Linux
+    installer/build.sh linux-x64 0.3.0 WORKDIR       # on Linux; use an old one, because it won't run on older ones
+    installer/build.sh macos-arm64 0.3.0 WORKDIR     # on a Mac with Xcode's command line tools
 
 [Build it yourself](building.md) has all the steps, from an empty computer. .NET must be 8.0.200 or newer; Ubuntu's own .NET 8 is older. The Mac job runs on a Mac of our own
 that has GitHub's runner. **Remove that runner before this repository becomes public**, or strangers can run code there.
@@ -62,6 +62,7 @@ locked, Apple's tool can't read the sign-in and says "No Keychain password item 
   game, compiles everything else, and saves the results with the way to compile and link the rest (`kit.json`).
 - `installer/app` is the setup program, in Python with its standard library only. `disc.py` checks and copies the disc,
   `build.py` follows the same steps as `recomp/setup.sh` and then `kit.json`, `window.py` is the window.
+  `progress.py` has the steps with their explanations, and works out the time left. It only says a time that was measured in the same run.
 - `installer/package.py` puts the kit, the setup program and a Python together into one file for players.
 - `installer/pins.json` has every download with its checksum.
 - `installer/notices.py` puts the licenses of everything that others made in `kit/licenses`, with a `READ ME.txt` that says

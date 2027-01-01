@@ -13,12 +13,14 @@
 #include <initializer_list>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "abi_bridge.h"
 #include "fs_board_browser.h"
 #include "fs_game_menu.h"
 #include "fs_input.h"
 #include "fs_mouse.h"
+#include "fs_page_arrows.h"
 #include "fs_party.h"
 #include "fs_results_page.h"
 #include "guest_function_imports.h"
@@ -133,6 +135,22 @@ void GrowToDrawing(Box& box, uint32_t pane, int depth = 0) {
         GrowToDrawing(box, child, depth + 1);
         return false;
     });
+}
+
+// The visible pane with this name inside a pane, or 0.
+uint32_t FindPane(uint32_t pane, std::string_view name, bool hidden = false, int depth = 0) {
+    if (depth == 12) return 0;
+    const uint32_t end = pane + 0x14;
+    for (uint32_t node = Memory::Read32(end); node != end && node != 0; node = Memory::Read32(node)) {
+        const uint32_t child = node - 4;
+        if (!hidden && (Memory::Read8(child + 0xBB) & 1) == 0) continue;
+        bool same = true;
+        for (size_t i = 0; i <= name.size() && same; ++i)
+            same = i == 16 || Memory::Read8(child + kPaneName + i) == (i < name.size() ? static_cast<uint8_t>(name[i]) : 0);
+        if (same) return child;
+        if (const uint32_t found = FindPane(child, name, hidden, depth + 1); found != 0) return found;
+    }
+    return 0;
 }
 
 // A button or menu line made as its own layout (Game::BaseChildUI) and showing.
@@ -624,9 +642,12 @@ void SelectMenu(uint32_t screen, const FsInput::Pointer& pointer) {
         FsGameMenu::ClickPart(part, along(part));
         return;
     }
-    for (const FsGameMenu::Part& part : FsGameMenu::PanelParts(screen)) {    // the choices beside a setting
-        if (!pointer.active) break;
-        if (!HitsChild(pointer, part.button)) continue;
+    const std::vector<FsGameMenu::Part> parts = FsGameMenu::PanelParts(screen);    // tabs, and the choices beside a setting
+    const bool mouse = pointer.inside && FsInput::LastDevice() == FsInput::Device::Mouse;
+    const auto over = mouse ? std::ranges::find_if(parts, [&](const FsGameMenu::Part& part) { return HitsChild(pointer, part.button); }) : parts.end();
+    FsGameMenu::PointAtTab(g_cpu, screen, over != parts.end() && over->row < 0 ? over->number : -1);
+    if (pointer.active && over != parts.end()) {
+        const FsGameMenu::Part& part = *over;
         FsInput::SetOver(Over::Nothing);    // a click on a choice picks it and is no A
         if (part.row >= 0 && part.row != selected) Call<0x801FBA2C>({screen, static_cast<uint32_t>(part.row), 1});
         if (FsInput::TakeClick()) {
@@ -710,6 +731,113 @@ void MiiSelect(uint32_t screen, const FsInput::Pointer& pointer) {
     turn(0x90, kLeft, 0);
 }
 
+// Lights the selected one of some Game::GeneralButtonUI and puts out the others.
+void Light(uint32_t button, bool selected) {
+    if (selected) Call<0x8016CC24>({button});    // Activate
+    else Call<0x8016CCB0>({button});             // Deactivate
+}
+
+// Game::ZoneSelectUI, the kinds of tour. Those that aren't open yet look different and can't be selected.
+void ZoneSelect(uint32_t screen, const FsInput::Pointer& pointer) {
+    if (Memory::Read32(screen + 0x30) != 0x300) return;
+    FsInput::WheelPresses(kUp, kDown);
+    const auto button = [&](int i) { return Memory::Read32(screen + 0x54 + i * 4); };
+    const auto open = [&](int i) { return Memory::Read8(button(i) + 0x1B4) != 0; };
+    const int hovered = Hovered(pointer, 3, ReadInt(screen + 0x64), [&](int i) { return open(i) && HitsChild(pointer, button(i)); });
+    if (hovered < 0) return;
+    Memory::Write32(screen + 0x64, static_cast<uint32_t>(hovered));
+    for (int i = 0; i < 3; ++i)
+        if (open(i)) Light(button(i), i == hovered);
+    MoveSound(screen);
+}
+
+// Game::CustomizeShopUI: the buttons of The Changing Room and the Costume Shop.
+void CustomizeShop(uint32_t screen, const FsInput::Pointer& pointer) {
+    if (Memory::Read8(screen + 0xAC) != 0 || Memory::Read8(screen + 0x144) == 0 || Memory::Read32(screen + 0x12C) != 0x5C1) return;
+    FsInput::WheelPresses(kUp, kDown);
+    const int hovered = Hovered(pointer, std::clamp(ReadInt(screen + 0x11C), 0, 5), ReadInt(screen + 0x120),
+        [&](int i) { return HitsChild(pointer, Memory::Read32(screen + 0xD8 + i * 4)); });
+    if (hovered < 0) return;
+    Memory::Write32(screen + 0x120, static_cast<uint32_t>(hovered));
+    Call<0x80203B94>({screen});    // UpdateButtonSel
+    MoveSound(screen);
+}
+
+// Game::ItemListWindow: the clothes and other things behind those buttons, and their colors. Seven of them show.
+void ItemList(uint32_t screen, const FsInput::Pointer& pointer) {
+    if (Memory::Read32(screen + 0x30) != 0x3CC) return;
+    FsInput::WheelPresses(kUp, kDown);
+    const int count = ReadInt(screen + 0x84), top = ReadInt(screen + 0x8C), selected = ReadInt(screen + 0x90);
+    const int hovered = Hovered(pointer, std::clamp(count - top, 0, 7), selected - top,
+        [&](int i) { return HitsChild(pointer, Memory::Read32(screen + 0x5C + i * 4)); });
+    if (hovered >= 0) {
+        Memory::Write32(screen + 0x90, static_cast<uint32_t>(top + hovered));
+        Call<0x80201238>({screen});    // UpdateListSel
+        MoveSound(screen);
+        return;
+    }
+    // The game scrolls when the selection leaves the list, so a click on an arrow starts from its end.
+    const auto scroll = [&](uint32_t arrow, uint32_t button, int edge) {
+        if (ScrollArrow(pointer, Memory::Read32(screen + arrow), button, selected)) Memory::Write32(screen + 0x90, static_cast<uint32_t>(edge));
+    };
+    scroll(0x78, kUp, top);
+    scroll(0x7C, kDown, std::min(top + 7, count) - 1);
+}
+// Its question whether to buy, which it asks while it is closed. False when it doesn't.
+bool ItemQuestion(uint32_t screen, const FsInput::Pointer& pointer) {
+    if (Memory::Read8(screen + 0xC8) == 0) return false;
+    const uint32_t step = Memory::Read32(screen + 0xA4);
+    if (step != 0x3F2 && step != 0x417) return false;
+    TwoButtons(pointer, screen + 0xBC, screen + 0xC4, kDown);
+    return true;
+}
+
+// Game::CharacterListUI: three buttons, or a table of characters or Miis whose size depends on what it is for.
+void CharacterList(uint32_t screen, const FsInput::Pointer& pointer) {
+    const uint32_t step = Memory::Read32(screen + 0x180), mode = Memory::Read32(screen + 0x1A4);
+    if (mode == 0 && step == 0x3E0) {
+        FsInput::WheelPresses(kUp, kDown);
+        const auto button = [&](int i) { return Memory::Read32(screen + 0x128 + i * 4); };
+        const auto usable = [&](int i) { return button(i) != 0 && Memory::Read32(screen + 0x164 + i * 4) != 0; };
+        const int hovered = Hovered(pointer, 3, ReadInt(screen + 0x160), [&](int i) { return usable(i) && HitsChild(pointer, button(i)); });
+        if (hovered < 0) return;
+        Memory::Write32(screen + 0x160, static_cast<uint32_t>(hovered));
+        for (int i = 0; i < 3; ++i)
+            if (usable(i)) Light(button(i), i == hovered);
+        MoveSound(screen);
+    } else if (mode == 1 && step == 0x60F && ReadInt(screen + 0x19C) > 0) {
+        FsInput::WheelPresses(kLeft, kRight);    // past the side it turns the page
+        struct Table { uint32_t icons; int columns, rows; };
+        const uint32_t kind = Memory::Read32(screen + 0x198);
+        const Table table = kind == 6 ? Table{0x90, 7, 4} : kind == 7 ? Table{0x104, 5, 1} : Table{0x68, 5, 2};
+        const int hovered = Hovered(pointer, table.columns * table.rows, ReadInt(screen + 0x174) * table.rows + ReadInt(screen + 0x178), [&](int i) {
+            const uint32_t icon = Memory::Read32(screen + table.icons + i * 4);
+            return icon != 0 && (Memory::Read32(icon + 0x18C) == 4 || ReadInt(icon + 0x190) >= 0) && HitsChild(pointer, icon);
+        });
+        if (hovered < 0) return;
+        Call<0x801F2EE8>({screen, static_cast<uint32_t>(hovered / table.rows), static_cast<uint32_t>(hovered % table.rows)});    // Sel_Chara
+        MoveSound(screen);
+    }
+}
+
+// Game::FlipperHolderUI: the name of a page between two arrows, above the lists of records. See fs_page_arrows.cpp.
+void Flipper(uint32_t screen, const FsInput::Pointer& pointer) {
+    const bool open = Memory::Read32(screen + 0x28) == 2;
+    int clicked = 0;
+    bool turns = false;    // without other pages it has no arrows
+    if (const uint32_t flipper = Memory::Read32(screen + 0x54); open && flipper != 0 && Memory::Read8(flipper + 0x138) != 0) {
+        const uint32_t layout = Memory::Read32(flipper + 0x28);
+        for (const int way : {-1, 1}) {
+            const uint32_t arrow = layout == 0 ? 0 : FindPane(RootPane(layout), way < 0 ? "n_select_left" : "n_select_right");
+            turns |= arrow != 0;
+            if (arrow == 0 || !pointer.active || !HitsDrawing(InLayout(pointer, layout), arrow)) continue;
+            FsInput::SetOver(Over::Nothing);
+            if (FsInput::TakeClick()) clicked = way;
+        }
+    }
+    if (turns) FsPageArrows::EachFrame(g_cpu, clicked);
+}
+
 // Game::MessageWindowUI::waitAction: a message, sometimes with yes and no.
 void MessageWindow(uint32_t window, const FsInput::Pointer& pointer) {
     if (Memory::Read32(window + 0x2B4) == 3) TwoButtons(pointer, window + 0x2B8, window + 0x2C0);
@@ -717,11 +845,20 @@ void MessageWindow(uint32_t window, const FsInput::Pointer& pointer) {
 
 // Every screen made from Game::OpenCloseBase, told apart by its Exec_Active.
 void OpenClose(uint32_t screen, const FsInput::Pointer& pointer) {
+    const uint32_t kind = Memory::Read32(Memory::Read32(screen) + 0x24);
+    if (kind == 0x8023CCB8) return Flipper(screen, pointer);
+    if (kind == 0x80201624 && ItemQuestion(screen, pointer)) return;
     if (Memory::Read32(screen + 0x28) != 2) return;    // open and ready
-    switch (Memory::Read32(Memory::Read32(screen) + 0x24)) {
+    FsPageArrows::NoteList(screen);
+    switch (kind) {
     case 0x8016A038: DataSelect(screen, pointer); break;
     case 0x80181934: TopMenu(screen, pointer); break;
-    case 0x801FBE10: SelectMenu(screen, pointer); break;
+    case 0x801FBE10:
+    case 0x801FDD7C:    // SelectMapUI
+    case 0x80239360:    // CharacterAnalizeUI
+    case 0x802578D8:    // GivenMiiUI
+        SelectMenu(screen, pointer);
+        break;
     case 0x801734EC:    // TitleScreenUI: play alone or with friends
         if (Memory::Read32(screen + 0x30) == 0x185) TwoButtons(pointer, screen + 0x5C, screen + 0x64);
         break;
@@ -730,6 +867,13 @@ void OpenClose(uint32_t screen, const FsInput::Pointer& pointer) {
     case 0x8022CF98: MiiSelect(screen, pointer); break;
     case 0x8021AB50:    // GameRuleSelectUI: easy or standard rules
         if (Memory::Read32(screen + 0x30) == 0x102) TwoButtons(pointer, screen + 0x54, screen + 0x60);
+        break;
+    case 0x8021F3F8: ZoneSelect(screen, pointer); break;
+    case 0x80202910: CustomizeShop(screen, pointer); break;
+    case 0x80201624: ItemList(screen, pointer); break;
+    case 0x801F5084: CharacterList(screen, pointer); break;
+    case 0x801D6594:    // ResultContinueUI: play again or not
+        if (Memory::Read32(screen + 0x30) == 0x55F) TwoButtons(pointer, screen + 0x54, screen + 0x60);
         break;
     case 0x801FA4DC:    // MemberNumUI
         TwoButtons(pointer, screen + 0x54, screen + 0x68);
@@ -797,22 +941,6 @@ void OptionMenu(uint32_t screen, const FsInput::Pointer& pointer) {
 }
 
 // ---- the button prompts at the bottom ----
-
-// The visible pane with this name inside a pane, or 0.
-uint32_t FindPane(uint32_t pane, std::string_view name, bool hidden = false, int depth = 0) {
-    if (depth == 12) return 0;
-    const uint32_t end = pane + 0x14;
-    for (uint32_t node = Memory::Read32(end); node != end && node != 0; node = Memory::Read32(node)) {
-        const uint32_t child = node - 4;
-        if (!hidden && (Memory::Read8(child + 0xBB) & 1) == 0) continue;
-        bool same = true;
-        for (size_t i = 0; i <= name.size() && same; ++i)
-            same = i == 16 || Memory::Read8(child + kPaneName + i) == (i < name.size() ? static_cast<uint8_t>(name[i]) : 0);
-        if (same) return child;
-        if (const uint32_t found = FindPane(child, name, hidden, depth + 1); found != 0) return found;
-    }
-    return 0;
-}
 
 // The button of a prompt that shows one of six pictures.
 uint32_t PictureButton(uint32_t pane) {
@@ -948,6 +1076,16 @@ extern "C" void FS_ButtonHelpExec(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0xF0180208, FS_ButtonHelpExec, "FS_ButtonHelpExec");
 
+// A GameInputUI holds what was pressed (+0xC) and what that does (+0x24). When it goes away, ~GameInputUI gives a finished
+// choice to the game's log only if something was pressed too. Without that, choices made on a phone or by pointing alone
+// reach neither the match log nor the other players.
+static void CountAsPress(uint32_t ui) {
+    constexpr uint32_t kPress = 0xC, kDoes = 0x24, kSize = 0x18, kKind = 4, kDone = 0x3C;
+    constexpr uint8_t kNothing = 0x2D;
+    if (Memory::Read8(ui + kDone) == 0 || Memory::Read8(ui + kDoes + kKind) == kNothing || Memory::Read8(ui + kPress + kKind) != kNothing) return;
+    for (uint32_t i = 0; i < kSize; ++i) Memory::Write8(ui + kPress + i, Memory::Read8(ui + kDoes + i));
+}
+
 // GameInputUI::procNoneVirtualKey, shared by all 31 screens of a match. The game calls it when the player
 // whose turn it is has pressed nothing, and takes 1 to mean "I dealt with this frame".
 extern "C" void FS_NoVirtualKey(CpuContext* ctx) {
@@ -977,6 +1115,7 @@ extern "C" void FS_NoVirtualKey(CpuContext* ctx) {
         default: break;
         }
     }
+    if (done) CountAsPress(ui);
     ctx->gpr[3] = done ? 1 : 0;
 }
 REGISTER_NATIVE_WRAPPER_AS(0xF009729C, FS_NoVirtualKey, "FS_NoVirtualKey");
@@ -987,7 +1126,6 @@ extern "C" void FS_NumberExec(CpuContext* ctx) {
     static const auto next = ::GuestFunctions::NextTranslation(0x80104C68u);
     const auto arguments = std::to_array({ctx->gpr[3], ctx->gpr[4], ctx->gpr[5], ctx->gpr[6], ctx->gpr[7], ctx->gpr[8], ctx->gpr[9]});
     const uint32_t screen = arguments[0];
-    FsParty::BeforeNumber(screen);
     if (g_number.screen != screen) g_number = {.screen = screen};
     const bool ready = Memory::Read32(screen + 0x30) == 2;
     if (arguments[1] == 0 && ready && arguments[5] == 0 && arguments[6] == 0 && g_number.frame != FsInput::Frame()) {

@@ -3,33 +3,40 @@
 #include "abi_bridge.h"
 #include "fs_online_room.h"
 
-#include <cstdint>
-#include <cstdlib>
-#include <stdexcept>
-#include <string_view>
-#include <utility>
+#include "fs_freeze.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <csetjmp>
-#include <csignal>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <cxxabi.h>
+#include <fstream>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+// After windows.h.
+#include <dbghelp.h>
+#else
+#include <chrono>
+#include <cerrno>
+#include <csetjmp>
+#include <csignal>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <sys/mman.h>
-#include <vector>
+#include <thread>
 #ifdef __APPLE__
 #include <execinfo.h>
 #include <sys/ucontext.h>
 #else
 #include <elf.h>
-#include <fstream>
 #include <link.h>
 #include <ucontext.h>
 #include <unwind.h>
@@ -38,7 +45,6 @@
 
 namespace FsHostTrace {
 
-#ifndef _WIN32
 namespace {
 constexpr std::size_t kMost = 64;
 
@@ -52,6 +58,124 @@ struct Calls {
     }
 };
 
+#ifndef __APPLE__
+// What the program's own table of names says. What the system offers only knows the functions that other files may use, and on
+// Windows it then names whichever of those comes before.
+struct Name {
+    std::uintptr_t at, size;
+    std::uint32_t text;
+};
+std::vector<Name> g_names;
+std::vector<char> g_texts;
+
+#ifdef _WIN32
+// PublicProducts.cmake has the linker write this table. It has no sizes.
+void ReadNames() {
+    std::wstring path(32768, L'\0');
+    path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
+    HANDLE const file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    const auto read = [file](void* to, std::size_t bytes, std::uint64_t from) {
+        LARGE_INTEGER at;
+        at.QuadPart = static_cast<LONGLONG>(from);
+        DWORD got = 0;
+        return SetFilePointerEx(file, at, nullptr, FILE_BEGIN) && ReadFile(file, to, static_cast<DWORD>(bytes), &got, nullptr) && got == bytes;
+    };
+    IMAGE_DOS_HEADER dos;
+    IMAGE_NT_HEADERS64 head;
+    std::uint32_t texts = 0;
+    if (read(&dos, sizeof dos, 0) && read(&head, sizeof head, static_cast<std::uint64_t>(dos.e_lfanew)) && head.FileHeader.PointerToSymbolTable != 0) {
+        const std::size_t count = head.FileHeader.NumberOfSymbols;
+        const std::uint64_t table = head.FileHeader.PointerToSymbolTable, after = table + count * sizeof(IMAGE_SYMBOL);
+        std::vector<IMAGE_SECTION_HEADER> parts(head.FileHeader.NumberOfSections);
+        std::vector<IMAGE_SYMBOL> symbols(count);
+        if (read(parts.data(), parts.size() * sizeof(IMAGE_SECTION_HEADER), static_cast<std::uint64_t>(dos.e_lfanew) + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + head.FileHeader.SizeOfOptionalHeader) &&
+            read(symbols.data(), count * sizeof(IMAGE_SYMBOL), table) && read(&texts, sizeof texts, after)) {
+            // Names of up to eight letters are in the table itself, and go behind the others.
+            g_texts.resize(texts + 1);
+            if (!read(g_texts.data(), texts, after)) g_texts.assign(1, 0);
+            for (std::size_t i = 0; i < count; i += 1u + symbols[i].NumberOfAuxSymbols) {
+                const IMAGE_SYMBOL& symbol = symbols[i];
+                if (symbol.SectionNumber < 1 || static_cast<std::size_t>(symbol.SectionNumber) > parts.size()) continue;
+                const auto& part = parts[static_cast<std::size_t>(symbol.SectionNumber) - 1];
+                // Functions, and the marks that assembly code has in their place.
+                if ((part.Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0 || (!ISFCN(symbol.Type) && symbol.StorageClass != IMAGE_SYM_CLASS_EXTERNAL)) continue;
+                std::uint32_t text = symbol.N.Name.Long;
+                if (symbol.N.Name.Short != 0) {
+                    text = static_cast<std::uint32_t>(g_texts.size());
+                    const auto* const name = reinterpret_cast<const char*>(symbol.N.ShortName);
+                    g_texts.insert(g_texts.end(), name, name + strnlen(name, sizeof symbol.N.ShortName));
+                    g_texts.push_back(0);
+                }
+                if (text < g_texts.size()) g_names.push_back({part.VirtualAddress + symbol.Value, 0, text});
+            }
+        }
+    }
+    CloseHandle(file);
+}
+#else
+void ReadNames() {
+    std::ifstream file("/proc/self/exe", std::ios::binary);
+    const auto read = [&file](auto* to, std::size_t bytes, std::uint64_t from) {
+        return static_cast<bool>(file.seekg(static_cast<std::streamoff>(from)).read(reinterpret_cast<char*>(to), static_cast<std::streamsize>(bytes)));
+    };
+    ElfW(Ehdr) head;
+    if (!read(&head, sizeof head, 0) || head.e_shentsize != sizeof(ElfW(Shdr))) return;
+    std::vector<ElfW(Shdr)> parts(head.e_shnum);
+    if (!read(parts.data(), parts.size() * sizeof(ElfW(Shdr)), head.e_shoff)) return;
+    for (const auto& part : parts) {
+        if (part.sh_type != SHT_SYMTAB || part.sh_link >= parts.size()) continue;
+        std::vector<ElfW(Sym)> symbols(part.sh_size / sizeof(ElfW(Sym)));
+        g_texts.resize(parts[part.sh_link].sh_size + 1);
+        if (!read(symbols.data(), symbols.size() * sizeof(ElfW(Sym)), part.sh_offset) ||
+            !read(g_texts.data(), g_texts.size() - 1, parts[part.sh_link].sh_offset)) return;
+        for (const auto& symbol : symbols)
+            if ((symbol.st_info & 15) == STT_FUNC && symbol.st_value != 0 && symbol.st_name < g_texts.size()) g_names.push_back({symbol.st_value, symbol.st_size, symbol.st_name});
+    }
+}
+#endif
+
+// The name at an address counted from the beginning of the program, and how far into it that is.
+const char* OwnName(std::uintptr_t address, std::uintptr_t& into) {
+    static const bool read = [] {
+        ReadNames();
+        std::stable_sort(g_names.begin(), g_names.end(), [](const Name& a, const Name& b) { return a.at < b.at; });
+        for (std::size_t i = 0; i + 1 < g_names.size(); ++i)
+            if (g_names[i].size == 0) g_names[i].size = g_names[i + 1].at - g_names[i].at;
+        return true;
+    }();
+    (void)read;
+    auto next = std::upper_bound(g_names.begin(), g_names.end(), address, [](std::uintptr_t at, const Name& name) { return at < name.at; });
+    if (next == g_names.begin()) return nullptr;
+    --next;
+    into = address - next->at;
+    return into < std::max<std::uintptr_t>(next->size, 1) ? g_texts.data() + next->text : nullptr;
+}
+#endif
+
+// "!name + 0x12"
+std::string Called(const char* name, std::uintptr_t into) {
+    int wrong = 0;
+    char number[32];
+    char* const plain = abi::__cxa_demangle(name, nullptr, nullptr, &wrong);
+    std::snprintf(number, sizeof number, " + 0x%llx", static_cast<unsigned long long>(into));
+    const std::string out = std::string("!") + (wrong == 0 && plain != nullptr ? plain : name) + number;
+    std::free(plain);
+    return out;
+}
+
+// A function of the original game. The list of those only knows where each begins, so it can't tell when it's another one.
+std::string OfTheGame(std::uintptr_t look, bool named, std::uintptr_t into) {
+    const auto game = FindTranslatedFunctionByHostAddress(look);
+    if (!game || game->address == 0 || (named && reinterpret_cast<std::uintptr_t>(game->entryPoint) + into != look)) return {};
+    char number[32];
+    std::snprintf(number, sizeof number, ", game 0x%08X", game->address);
+    return number;
+}
+} // namespace
+
+#ifndef _WIN32
+namespace {
 Calls g_calls;
 sigjmp_buf g_stop;
 std::atomic_bool g_tracing{false};
@@ -75,49 +199,6 @@ void Guarded(const Walk& walk) {
     pthread_sigmask(SIG_SETMASK, &before, nullptr);
 }
 
-#ifndef __APPLE__
-// What the program's own table of names says; dladdr only knows those that other files may use.
-struct Name {
-    std::uintptr_t at, size;
-    std::uint32_t text;
-};
-std::vector<Name> g_names;
-std::vector<char> g_texts;
-
-void ReadNames() {
-    static bool done = false;
-    if (std::exchange(done, true)) return;
-    std::ifstream file("/proc/self/exe", std::ios::binary);
-    const auto read = [&file](auto* to, std::size_t bytes, std::uint64_t from) {
-        return static_cast<bool>(file.seekg(static_cast<std::streamoff>(from)).read(reinterpret_cast<char*>(to), static_cast<std::streamsize>(bytes)));
-    };
-    ElfW(Ehdr) head;
-    if (!read(&head, sizeof head, 0) || head.e_shentsize != sizeof(ElfW(Shdr))) return;
-    std::vector<ElfW(Shdr)> parts(head.e_shnum);
-    if (!read(parts.data(), parts.size() * sizeof(ElfW(Shdr)), head.e_shoff)) return;
-    for (const auto& part : parts) {
-        if (part.sh_type != SHT_SYMTAB || part.sh_link >= parts.size()) continue;
-        std::vector<ElfW(Sym)> symbols(part.sh_size / sizeof(ElfW(Sym)));
-        g_texts.resize(parts[part.sh_link].sh_size + 1);
-        if (!read(symbols.data(), symbols.size() * sizeof(ElfW(Sym)), part.sh_offset) ||
-            !read(g_texts.data(), g_texts.size() - 1, parts[part.sh_link].sh_offset)) return;
-        for (const auto& symbol : symbols)
-            if ((symbol.st_info & 15) == STT_FUNC && symbol.st_value != 0 && symbol.st_name < g_texts.size()) g_names.push_back({symbol.st_value, symbol.st_size, symbol.st_name});
-    }
-    std::sort(g_names.begin(), g_names.end(), [](const Name& a, const Name& b) { return a.at < b.at; });
-}
-
-// The name at an address counted from the beginning of the program, and how far into it that is.
-const char* OwnName(std::uintptr_t address, std::uintptr_t& into) {
-    ReadNames();
-    auto next = std::upper_bound(g_names.begin(), g_names.end(), address, [](std::uintptr_t at, const Name& name) { return at < name.at; });
-    if (next == g_names.begin()) return nullptr;
-    --next;
-    into = address - next->at;
-    return into < std::max<std::uintptr_t>(next->size, 1) ? g_texts.data() + next->text : nullptr;
-}
-#endif
-
 std::string Describe(std::uintptr_t address, bool exact) {
     char number[64];
     // One less, so that a call at the very end of a function isn't taken for the next one.
@@ -140,30 +221,19 @@ std::string Describe(std::uintptr_t address, bool exact) {
         if (const char* better = OwnName(inside, ownInto)) name = better, into = ownInto;
     }
 #endif
-    if (name != nullptr) {
-        int wrong = 0;
-        char* plain = abi::__cxa_demangle(name, nullptr, nullptr, &wrong);
-        std::snprintf(number, sizeof number, " + 0x%llx", static_cast<unsigned long long>(into));
-        out += std::string("!") + (wrong == 0 && plain != nullptr ? plain : name) + number;
-        std::free(plain);
-    }
+    if (name != nullptr) out += Called(name, into);
     std::snprintf(number, sizeof number, " (file+0x%llx", static_cast<unsigned long long>(inside));
     out += number;
-    // A function of the original game. The list of those only knows where each begins, so it can't tell when it's another one.
-    if (const auto game = own ? FindTranslatedFunctionByHostAddress(look) : std::nullopt;
-        game && game->address != 0 && (name == nullptr || reinterpret_cast<std::uintptr_t>(game->entryPoint) + into == look)) {
-        std::snprintf(number, sizeof number, ", game 0x%08X", game->address);
-        out += number;
-    }
+    if (own) out += OfTheGame(look, name != nullptr, into);
     return out + ")";
 }
 
-std::string Written() {
+std::string Written(const Calls& calls) {
     std::string out = "[runtime] host stack (most recent call first):\n";
-    for (std::size_t i = 0; i < g_calls.count; ++i) {
+    for (std::size_t i = 0; i < calls.count; ++i) {
         char number[16];
         std::snprintf(number, sizeof number, "  [%02d] ", static_cast<int>(i));
-        out += number + Describe(g_calls.at[i], i == 0 && g_calls.first) + "\n";
+        out += number + Describe(calls.at[i], i == 0 && calls.first) + "\n";
     }
     return out;
 }
@@ -191,11 +261,12 @@ std::string Here() {
         _Unwind_Backtrace(Step, &g_calls);
 #endif
     });
-    return Written();
+    return Written(g_calls);
 }
 
-std::string At(void* signalContext) {
-    if (signalContext == nullptr) return Here();
+namespace {
+// Fills g_calls with the way to where the signal came. Takes no memory.
+void Follow(void* signalContext) {
     const auto* context = static_cast<ucontext_t*>(signalContext);
 #ifdef __APPLE__
 #ifdef __arm64__
@@ -247,9 +318,141 @@ std::string At(void* signalContext) {
         });
     }
 #endif
-    return Written();
 }
-#endif // !_WIN32
+
+pthread_t g_main;
+std::atomic_bool g_mainKnown{false}, g_mainAsked{false}, g_mainTold{false};
+
+// Runs on the main thread, in the middle of whatever it does. So it only notes numbers, and the thread that asked writes them out.
+void Tell(int, siginfo_t*, void* signalContext) {
+    const int error = errno;
+    if (g_mainAsked.exchange(false)) {
+        Follow(signalContext);
+        g_mainTold = true;
+    }
+    errno = error;
+}
+} // namespace
+
+std::string At(void* signalContext) {
+    if (signalContext == nullptr) return Here();
+    Follow(signalContext);
+    return Written(g_calls);
+}
+
+void RememberMainThread() {
+    struct sigaction action {};
+    action.sa_sigaction = Tell;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGUSR2, &action, nullptr);
+    g_main = pthread_self();
+    g_mainKnown = true;
+}
+
+std::string OfMainThread() {
+    if (!g_mainKnown) return {};
+    g_mainTold = false;
+    g_mainAsked = true;
+    if (pthread_kill(g_main, SIGUSR2) == 0) {
+        for (int i = 0; i < 200 && !g_mainTold; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (g_mainTold) return Written(Calls(g_calls));
+    g_mainAsked = false;
+    return "[runtime] the main thread doesn't answer, not even to the system\n";
+}
+#else // _WIN32
+std::string Describe(std::uintptr_t address, bool exact) {
+    const std::uintptr_t look = exact || address == 0 ? address : address - 1;
+    char number[64];
+    HMODULE file = nullptr;
+    if (address == 0 || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(look), &file)) {
+        std::snprintf(number, sizeof number, "0x%llX, in no program file", static_cast<unsigned long long>(address));
+        return number;
+    }
+    std::array<char, 1024> path{};
+    GetModuleFileNameA(file, path.data(), static_cast<DWORD>(path.size()) - 1);
+    const char* const folder = std::strrchr(path.data(), '\\');
+    std::string out = folder != nullptr ? folder + 1 : path.data();
+    const auto base = reinterpret_cast<std::uintptr_t>(file);
+    const bool own = file == GetModuleHandleW(nullptr);
+    DWORD64 image = 0;
+    const PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(look, &image, nullptr);
+    const char* name = nullptr;
+    std::uintptr_t into = 0;
+    if (own) {
+        name = OwnName(look - base, into);
+        // The system knows where each function begins, so a name from before that belongs to another one.
+        if (name != nullptr && function != nullptr && into > look - base - function->BeginAddress) name = nullptr;
+    } else {
+        static const bool ready = [] {
+            SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+            SymInitialize(GetCurrentProcess(), nullptr, TRUE);    // fails if somebody did it already, and then it's ready too
+            return true;
+        }();
+        (void)ready;
+        alignas(SYMBOL_INFO) static std::array<char, sizeof(SYMBOL_INFO) + MAX_SYM_NAME> room;
+        auto* const symbol = reinterpret_cast<SYMBOL_INFO*>(room.data());
+        symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+        symbol->MaxNameLen = MAX_SYM_NAME;
+        DWORD64 after = 0;
+        // Of the system's files only the functions for others have a name here. One without an entry is a few bytes long.
+        if (SymFromAddr(GetCurrentProcess(), look, &after, symbol) && after <= (function != nullptr ? look - image - function->BeginAddress : 32)) name = symbol->Name, into = after;
+    }
+    if (name != nullptr) out += Called(name, into);
+    std::snprintf(number, sizeof number, " (module+0x%llX", static_cast<unsigned long long>(look - base));
+    out += number;
+    if (own) out += OfTheGame(look, name != nullptr, into);
+    return out + ")";
+}
+
+namespace {
+HANDLE g_main = nullptr;
+
+// The calls of a thread that is stopped. Takes no memory, because that thread may be holding the lock for it.
+Calls Follow(CONTEXT context) {
+    Calls calls;
+    calls.first = true;
+    MEMORY_BASIC_INFORMATION stack{};
+    VirtualQuery(reinterpret_cast<const void*>(context.Rsp), &stack, sizeof stack);
+    const auto end = reinterpret_cast<std::uintptr_t>(stack.BaseAddress) + stack.RegionSize;
+    while (calls.count < kMost && context.Rip != 0) {
+        calls.add(context.Rip);
+        if (context.Rsp % 8 != 0 || context.Rsp < reinterpret_cast<std::uintptr_t>(stack.BaseAddress) || context.Rsp + 8 > end) break;
+        DWORD64 image = 0;
+        if (const PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &image, nullptr)) {
+            void* handler = nullptr;
+            DWORD64 frame = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, context.Rip, function, &context, &handler, &frame, nullptr);
+        } else {
+            context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);
+            context.Rsp += 8;
+        }
+    }
+    return calls;
+}
+} // namespace
+
+void RememberMainThread() {
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_main, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
+}
+
+std::string OfMainThread() {
+    if (g_main == nullptr || SuspendThread(g_main) == static_cast<DWORD>(-1)) return {};
+    alignas(16) CONTEXT context{};
+    context.ContextFlags = CONTEXT_FULL;
+    Calls calls;
+    if (GetThreadContext(g_main, &context)) calls = Follow(context);
+    ResumeThread(g_main);
+    std::string out = "[runtime] host stack (most recent call first):\n";
+    for (std::size_t i = 0; i < calls.count; ++i) {
+        char number[16];
+        std::snprintf(number, sizeof number, "  [%02d] ", static_cast<int>(i));
+        out += number + Describe(calls.at[i], i == 0) + "\n";
+    }
+    return out;
+}
+#endif // _WIN32
 
 void PrepareStack() {
 #ifdef _WIN32
@@ -299,6 +502,7 @@ void CrashForTest(bool start) {
     if (atStart) how.remove_suffix(kAtStart.size());
     static int calls = 0;
     if (atStart != start || (!start && ++calls < 5) || !OnlineRoom::Code().empty()) return;
+    FsFreeze::ForTest(how);
     TestCrash(how);
 }
 

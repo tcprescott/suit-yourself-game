@@ -16,6 +16,7 @@
 #include "custom_boards.h"
 #include "fs_board_names.h"
 #include "fs_board_browser.h"
+#include "fs_dice.h"
 #include "fs_downloads.h"
 
 #include <algorithm>
@@ -37,9 +38,11 @@
 #include "fs_board_media.h"
 #include "fs_game_menu.h"
 #include "fs_guest.h"
+#include "fs_match_entry.h"
 #include "fs_match_setup.h"
 #include "fs_replay.h"
 #include "fs_saved_matches.h"
+#include "fs_prompts.h"
 #include "fs_results_page.h"
 #include "fs_test_mode.h"
 #include "guest_function_imports.h"
@@ -593,7 +596,25 @@ std::optional<Listed> Look(uint32_t map) {
 }
 
 uint32_t g_chooseNext = 0;
-void ChooseNext(uint32_t map) { g_chooseNext = map; }
+std::optional<uint8_t> g_ownRules;    // what the player had set, while ChooseNext's board has its own
+
+void ChooseNext(uint32_t map) {
+    const CustomBoard* board = Find(map);
+    const uint32_t settings = FsMatchEntry::Settings();
+    if (board == nullptr || settings == 0) return;
+    g_chooseNext = map;
+    if (!g_ownRules) g_ownRules = Memory::Read8(settings + kSelectedRules);
+    Memory::Write8(settings + kSelectedRules, board->settings.rules == boardfile::RuleSet::Easy ? 1 : 0);
+}
+
+void MenuOpens(uint32_t scene) {
+    constexpr uint32_t kTitle = 1, kSaves = 13;    // these and the rules screen have the player choose the rules anew
+    const bool anew = scene == kTitle || scene == kSaves || scene == FsGameMenu::kRules;
+    if (!anew && scene != FsGameMenu::kMainMenu) return;
+    g_chooseNext = 0;
+    const auto rules = std::exchange(g_ownRules, std::nullopt);
+    if (const uint32_t settings = FsMatchEntry::Settings(); rules && !anew && settings != 0) Memory::Write8(settings + kSelectedRules, *rules);
+}
 
 const Playing* Current() { return g_playing ? &*g_playing : nullptr; }
 bool IsDownloadEntry(uint32_t map) { return map == kGetMore; }
@@ -776,12 +797,14 @@ extern "C" void FS_MapUpdateSelect(CpuContext* ctx) {
             ctx->gpr[3] = 0;    // still choosing
             return;
         }
-        if (g_offersMore)
+        if (g_offersMore) {
+            if (!FsBoardBrowser::CoversGameList()) FsPrompts::ShowThird(FsGameMenu::Words("Find a board", "Trouver un plateau", "Buscar tablero"));
             if (const uint32_t map = FsBoardBrowser::AtGameList(EasyRules(ctx), [&] { return InList(self); }); map != 0) {
                 PutChosen(self, map);
                 Call(ctx, FS_MapUpdateButtons, {self});
                 Memory::Write32(self + kStep, kMoved);
             }
+        }
     }
     (*next)(ctx);
 }
@@ -1109,6 +1132,7 @@ REGISTER_NATIVE_WRAPPER_AS(0xF021067C, FS_GetMapRank, "FS_GetMapRank");
 // Flag::SaveData::SetupSuspendData(user, slot, info)
 extern "C" void FS_SetupSuspendData(CpuContext* ctx) {
     if (Replay::IsReplay()) return;    // it leaves the save alone
+    FsDice::Suspended();
     if (SavedMatches::Save(ctx)) return;    // a match with friends
     static const Entry next = NextTranslation(0x80012B78u);
     const uint32_t suspend = SuspendAddress(ctx->gpr[3], ctx->gpr[4]);

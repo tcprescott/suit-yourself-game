@@ -14,6 +14,7 @@
 #include "fs_guest.h"
 #include "fs_online_arcade.h"
 #include "fs_online_match.h"
+#include "fs_shared_replay.h"
 #include "guest_function_imports.h"
 #include "hle_stubs.h"
 #include "memory.h"
@@ -43,9 +44,10 @@ void Trace(const char* what, const Numbers& numbers) {
 // True once the game may go on. `redraw` gets what was drawn.
 template <typename Redraw>
 bool Decide(Redraw redraw) {
-    if (g_decided || !OnlineMatch::Playing()) return true;
-    const auto drawn = OnlineMatch::ArcadeDrawn();
-    if (!drawn) return false;
+    if (g_decided) return true;
+    const bool online = OnlineMatch::Playing();
+    const auto drawn = online ? OnlineMatch::ArcadeDrawn() : SharedReplay::ArcadeChoice();
+    if (!drawn) return !online;
     g_decided = true;
     redraw(*drawn);
     return true;

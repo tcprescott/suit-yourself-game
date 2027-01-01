@@ -180,6 +180,17 @@ int main(int, char** argv) {
     FsReport::AtStart(false);
     check(g_asked.size() == 3 && g_asked[2].find("Sent.") == 0 && g_opened.size() == 1 && !FsReport::detail::g_crash, "not offered outside");
     nothingPrivate(newestReport(), "the report from outside");
+
+    // A game that froze until somebody closed it.
+    write(data / "Logs/base_260_pid3/console.log", log);
+    write(data / "Logs/base_260_pid3/crash_freeze.txt", "[runtime] the game froze: nothing in the program answers, Friederike\n");
+    FsReport::AtStart(false);
+    check(FsReport::detail::g_crash && FsReport::detail::g_crash->frozen, "the freeze was not found");
+    do FsReport::EveryFrame(); while (FsReport::detail::g_crash);
+    wait();
+    runner.step("shot:" + pictures + "/after-a-freeze.ppm");
+    check(page.message.find("froze last time") != std::string::npos && page.text.find("One that froze") != std::string::npos &&
+          page.text.find("nothing in the program answers") != std::string::npos, "the report on the freeze");
     std::printf(failures ? "%d checks failed\n" : "all passed\n", failures);
     return failures != 0;
 }

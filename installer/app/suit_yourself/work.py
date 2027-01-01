@@ -2,25 +2,27 @@
 import shutil
 
 from . import build, disc
+from .progress import STEPS, Progress
 from .run import Problem, Runner
 
 SPACE = 3 << 30
 
 
-def make(places, path, progress, runner=None):
-    """path is the disc file, or None to make the game again from the disc that is there already."""
+def make(places, path, tell, runner=None):
+    """path is the disc file, or None to make the game again from the disc that is there already.
+    `tell` is handed a progress.Now whenever there is news."""
+    progress = Progress(tell, [name for name in STEPS if path is not None or name != "disc"])
     with runner or Runner(places.log) as run:
         run.log(f"Suit Yourself {places.recipe['version']} for {places.recipe['target']}")
         try:
             if path is not None:
-                progress(0, "Checking your disc file")
+                progress.begin("disc")
                 disc.check(places, run, path)
                 places.data.mkdir(parents=True, exist_ok=True)
                 if shutil.disk_usage(places.data).free < SPACE:
                     raise Problem(build.FULL)
-                progress(0.01, "Copying the game from your disc file")
-                disc.extract(places, run, path, lambda part: progress(0.01 + 0.09 * part, "Copying the game from your disc file"))
-            build.Build(places, run, lambda part, text: progress(0.1 + 0.9 * part, text)).everything()
+                disc.extract(places, run, path, progress.steady)
+            build.Build(places, run, progress).everything()
         except Problem as problem:
             run.log(f"Stopped: {problem}")
             raise

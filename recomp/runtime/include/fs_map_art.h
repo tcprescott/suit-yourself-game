@@ -12,6 +12,7 @@ namespace FsMapArt {
 inline constexpr int kColumns = 5, kSmall = 53, kBig = 0x80, kBigCount = 6;
 // Places in that picture which the game never shows. We use them for squares that had no icon of their own.
 inline constexpr uint8_t kBoom = 7, kEvent = 31;
+inline constexpr uint8_t kNothing = 45;    // see-through
 
 // Sizes in texels of the game's picture: the whole, a small icon and a large one.
 struct Sheet {

@@ -1,6 +1,6 @@
 # Online play
 
-"Play Online" in the main menu makes a room, joins one by its code, or finds a public one ([Public rooms](room-list.md)). The host then chooses a match in Free Play as
+"Play Online" in the main menu makes a room, joins one by its code, or finds a public one ([Public rooms](room-list.md)). The host can also copy a [link](invitations.md) that opens the room in a friend's game. The host then chooses a match in Free Play as
 always, and the others take the places of computer players. The game uses our server, unless
 the player chose [another one](own-server.md) or `FS_TEST_RELAY` names one.
 
@@ -26,7 +26,7 @@ everybody when the host chooses it, or more than half of the players. The clock 
 Others can watch without a seat: `watching.md`.
 
 Joining players get the host's board, rules, speed, trade limit and script mods for the match, and their own back afterwards. Mods
-that are changed during the match wait until it is over. Mods that replace files can't be sent, and a host who plays as a Mii looks like one of the game's characters to the others.
+that are changed during the match wait until it is over. Mods that replace files can't be sent, if a mod [asks the audience](modding/audience.md) only phones in the host's room vote, and a host who plays as a Mii looks like one of the game's characters to the others.
 
 Everything goes through the server, so players don't see each other's network addresses. While a room is open
 it knows the players' names and the board; afterwards it keeps only counts of matches, without names. The
@@ -41,7 +41,7 @@ player can be marked as playing elsewhere, and the game then takes their decisio
 - `fs_online_menu.cpp` has the screens; those for making a room and for its players are in `fs_online_listing.cpp`
 - `fs_online_match.cpp` sends the decisions made here, feeds the game with the others', and starts everyone's match from the host's
 - `fs_online_moves.cpp` knows what each screen of a match lets a player do. Who sends anything else is removed
-- `fs_online_timer.cpp` is the time limit. Only the player's own copy decides that their time is up, and it hands the rest of
+- `fs_online_timer.cpp` is the time limit, and `fs_turn_clock.cpp` its rules, which `tests/unit/turn_clock.cpp` tries alone. Only the player's own copy decides that their time is up, and it hands the rest of
   the turn to its computer player (`FsSeats::FinishTurn`). The others get those decisions like any other, so all copies and a
   replay agree. Each decision says how much time is left, and whether the computer made it. A guest whose copy
   goes on for 30 seconds longer than it says, or takes twice the limit, is removed. Once their time is up, the computer there

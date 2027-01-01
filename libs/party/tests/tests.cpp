@@ -6,6 +6,7 @@
 #include "party/message.h"
 #include "party/name.h"
 #include "party/qr.h"
+#include "party/team.h"
 
 using namespace party;
 
@@ -76,7 +77,68 @@ static void codes() {
     CHECK(sum == 2967811625u);
 }
 
+static void teams() {
+    using Here = std::vector<bool>;
+    const Here both{true, true}, first{true, false}, second{false, true}, none{false, false};
+    Team team;
+    team.matchBegins();
+    CHECK(team.decider(both) == 0 && team.after(both) == 0);    // before the first turn
+    for (int turn = 0; turn < 6; ++turn) {
+        team.turnBegins(both);
+        CHECK(team.decider(both) == turn % 2 && team.after(both) == (turn + 1) % 2);
+    }
+    // Somebody stands in for a person who is away, and no longer once they are back.
+    CHECK(team.decider(both) == 1 && team.decider(first) == 0 && team.decider(second) == 1 && team.decider(none) == Team::kNobody);
+    team.turnBegins(second);
+    CHECK(team.decider(second) == 1 && team.decider(both) == 1);
+    team.turnBegins(none);
+    CHECK(team.decider(none) == Team::kNobody && team.decider(both) == 1);
+    // A new way counts from the next turn, or at once before the match.
+    team.choose(Deciding::First);
+    CHECK(team.how() == Deciding::Turns && team.next() == Deciding::First && team.decider(both) == 1 && team.after(both) == Team::kEverybody);
+    team.turnBegins(both);
+    CHECK(team.decider(both) == Team::kEverybody && team.decider(none) == Team::kNobody);
+    team.choose(Deciding::Captain);
+    team.turnBegins(both);
+    CHECK(team.decider(both) == 0);
+    team.promote(1);
+    team.turnBegins(both);
+    CHECK(team.decider(both) == 1 && team.decider(first) == 0 && team.after(both) == 1);
+    team.matchBegins();
+    team.choose(Deciding::Turns);
+    CHECK(team.how() == Deciding::Turns && team.decider(both) == 0);
+    // Alone, and after somebody left.
+    team.turnBegins(both);
+    team.turnBegins(both);
+    team.left(0);
+    CHECK(team.decider({true}) == 0 && team.captain() == 0);
+    team.turnBegins({true});
+    CHECK(team.decider({true}) == 0);
+}
+
+static void votes() {
+    const auto is = [](Vote vote, int pick, int amount) { return vote.pick == pick && vote.amount == amount; };
+    CHECK(is(mostWanted({{2, 0}}, 7), 2, 0));
+    CHECK(is(mostWanted({{2, 0}, {1, 0}, {2, 0}}, 1), 2, 0));
+    bool first = false, second = false, third = false;    // 0 and 3 are level, 5 isn't
+    for (std::uint32_t chance = 0; chance < 8; ++chance) {
+        const int pick = mostWanted({{0, 0}, {3, 0}, {3, 0}, {0, 0}, {5, 0}}, chance).pick;
+        first |= pick == 0, second |= pick == 3, third |= pick == 5;
+    }
+    CHECK(first && second && !third);
+    CHECK(is(mostWanted({{0, 99}, {0, 1}, {0, 5}, {1, 50}}, 3), 0, 5));
+    CHECK(is(mostWanted({{0, 99}, {0, 10}}, 3), 0, 10));    // the lower one of two
+    CHECK(openTeams({}, 4) == 2 && openTeams({1}, 4) == 2 && openTeams({1, 1}, 4) == 2 && openTeams({2, 1}, 4) == 2);
+    CHECK(openTeams({2, 2}, 4) == 3 && openTeams({2, 2, 1}, 4) == 3 && openTeams({2, 2, 2}, 4) == 4 && openTeams({60, 60, 60, 60}, 4) == 4);
+    CHECK(openTeams({}, 1) == 1 && openTeams({5}, 1) == 1 && openTeams({5, 5}, 2) == 2 && openTeams({2, 2, 2}, 2) == 3);    // those that are there stay
+    CHECK(smallestTeam({}, 5) == -1 && smallestTeam({-1, -1}, 5) == -1);
+    CHECK(smallestTeam({2, -1, 1, 3}, 9) == 2);
+    CHECK(smallestTeam({1, -1, 1}, 0) == 0 && smallestTeam({1, -1, 1}, 1) == 2);
+}
+
 int main() {
+    teams();
+    votes();
     messages();
     names();
     codes();

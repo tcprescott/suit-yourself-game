@@ -22,6 +22,7 @@
 #include "fs_guest.h"
 #include "fs_input.h"
 #include "fs_results_page.h"
+#include "fs_statistics_match.h"
 #include "guest_function_imports.h"
 #include "hle_stubs.h"
 #include "memory.h"
@@ -373,7 +374,10 @@ extern "C" void FS_ResultsExec(CpuContext* ctx) {
         // The pages are gone after this, or not there yet.
         if (state != kClosing) Forget();
         (*next)(ctx);
-        if (Memory::Read32(scene + kState) == kFirstFrame) FsDice::Finished();
+        if (Memory::Read32(scene + kState) == kFirstFrame) {
+            FsStatistics::Finished(scene);
+            FsDice::Finished();
+        }
         return;
     }
     g_scene = scene;

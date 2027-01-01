@@ -28,6 +28,7 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "GPL-3.0"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\Suit Yourself"
+!define LINKS "Software\Classes\suit-yourself"
 !include LogicLib.nsh
 !include WinVer.nsh
 !include x64.nsh
@@ -74,6 +75,11 @@ Section
   WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
+  ; Links such as suit-yourself://join/ABC234, which open a room for online play.
+  WriteRegStr HKCU "${LINKS}" "" "URL:Suit Yourself"
+  WriteRegStr HKCU "${LINKS}" "URL Protocol" ""
+  WriteRegStr HKCU "${LINKS}\DefaultIcon" "" "$INSTDIR\Suit Yourself.exe"
+  WriteRegStr HKCU "${LINKS}\shell\open\command" "" '"$INSTDIR\Suit Yourself.exe" --link "%1"'
 SectionEnd
 
 Function .onInstSuccess
@@ -95,12 +101,14 @@ Section un.Install
   Delete "$SMPROGRAMS\Suit Yourself.lnk"
   Delete "$DESKTOP\Suit Yourself.lnk"
   DeleteRegKey HKCU "${UNINSTALL}"
+  DeleteRegKey HKCU "${LINKS}"
   RMDir /r "$1\game"
   RMDir /r "$1\work"
   RMDir /r "$1\disc"
   RMDir /r "$1\disc.new"
   Delete "$1\setup.json"
   Delete "$1\setup.log"
+  Delete "$1\setup.open"
   ${If} ${FileExists} "$1\UserData\*.*"
     MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Do you also want to delete your saved games, boards, mods and settings?$\n$\nChoose No to keep them for when you install Suit Yourself again." /SD IDNO IDNO keep
     RMDir /r "$1\UserData"

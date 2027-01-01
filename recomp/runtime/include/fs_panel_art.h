@@ -31,7 +31,5 @@ void Go(ImDrawList& list, const Area& p, const Box& box, const std::string& text
 void SearchBox(ImDrawList& list, const Area& p, const Box& box, const std::string& text, const std::string& hint, bool selected);
 // `first` and `shown` of `all` lines are in view.
 void ScrollBar(ImDrawList& list, const Area& p, const Box& box, size_t first, size_t shown, size_t all);
-// A button at the lower edge of the picture, beside the game's "Back", with the name of its key.
-void Prompt(ImDrawList& list, const Area& p, const Box& box, const std::string& key, const std::string& text, bool selected);
 
 } // namespace FsPanelArt

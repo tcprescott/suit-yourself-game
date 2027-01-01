@@ -20,6 +20,17 @@
     <array>
         <string>arm64</string>
     </array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Suit Yourself</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>suit-yourself</string>
+            </array>
+        </dict>
+    </array>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

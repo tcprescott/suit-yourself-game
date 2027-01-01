@@ -14,6 +14,7 @@ struct ModEvent {
 inline constexpr std::array kModEvents{
     // The match
     ModEvent{"turn_begins", "player, turn", "Once as each turn begins, before the roll. Nothing to answer: a place to change memory."},
+    ModEvent{"audience_chose", "question, choice, votes", "The time to vote on game.ask is over. The choice is a number from 1, or the player who was chosen. Nothing to answer."},
     // Rules
     ModEvent{"can_collect_salary", "player, allowed", "A player reaches the bank: do they get a salary? True or false."},
     ModEvent{"salary", "player, amount", "What a salary is worth: 0 to 999999. A text after the number names its line on the pay screen."},
@@ -55,6 +56,6 @@ inline constexpr std::array kModEvents{
 
 // The events in which mods may change what they keep for the match: those that the rules themselves lead to, once on each
 // PC of an online match. The others are asked by menus too, and by computer players, who think on one PC only.
-inline constexpr std::array kModMemoryEvents{"turn_begins", "land", "venture_cash"};
+inline constexpr std::array kModMemoryEvents{"turn_begins", "audience_chose", "land", "venture_cash"};
 
 } // namespace FsMods

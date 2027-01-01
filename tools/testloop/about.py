@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """about.py BUILD [--work DIR]: goes through Suit Yourself > Help and about. BUILD is a folder that build.sh printed.
 
-It opens every page of the credits, checks that a line offers its page and that the browser only gets it after a yes, and
-that Back leads where it should. Pictures are in the run's folder, which it prints; look at them for the look itself."""
+It opens every tab, checks that only a click on a line sends its page to the browser, and that Back leads where it should. Pictures are in the run's folder, which it prints; look at them for the look itself."""
 import argparse
 import os
 import struct
@@ -30,44 +29,28 @@ def about(o):
         me.see("Tournament"); shot("menu")
         me.click("Help and about"); me.see("Report a problem"); shot("about")
         me.click("Version 0.1.8"); me.see("Look now"); shot("version")
-        me.back_to("Report a problem")
-        me.click("Credits"); me.see("Modding community"); shot("credits")
-        me.click("Modding community"); me.see("Custom Street World Tour"); shot("community")
-        me.click("Fortune Avenue"); me.see("Open its page"); shot("question")
-        me.click("No"); time.sleep(1)
-        check("no page was opened without a yes", not os.path.exists(opened))
-        me.click("Fortune Avenue"); me.see("Open its page"); me.key("Return"); time.sleep(3)
+        me.click("Who made this?"); me.see("unofficial fan project"); me.see("Synack"); shot("who")
+        me.click("License"); me.see("GNU GPL"); me.see("remains under its owners"); shot("license")
+        me.click("Community"); me.see("Custom Street World Tour"); shot("community")
+        check("no page was opened by looking around", not os.path.exists(opened))
+        me.click("Fortune Avenue"); time.sleep(3)
         with open(opened) as f: pages = f.read().split()
-        check("a yes opened its page: %s" % pages, pages == ["https://github.com/FortuneStreetModding/fortune-avenue-qt"])
-        me.back_to("Modding community")
-        me.click("Boards, music and textures"); me.see("nikkums.io"); shot("downloads")
-        me.back_to("Modding community")
-        me.click("Projects and libraries")
-        for number, name in enumerate(("WiiCompiled", "Inter", "AppImage runtime")):
-            if number: me.key("Right")
-            me.see(name); shot("projects-%d" % (number + 1))
-        me.back_to("Modding community")
-        me.back_to("Report a problem")
-        me.click("Who made this?"); me.see("unofficial fan project"); shot("who")
-        me.key("Return"); me.see("Synack"); shot("ai")
-        me.key("Return"); time.sleep(2)
-        me.click("License"); me.see("GNU GPL"); shot("license")
-        me.key("Return"); time.sleep(2)
+        check("a click opened its page: %s" % pages, pages == ["https://github.com/FortuneStreetModding/fortune-avenue-qt"])
+        me.see("Its page is open"); shot("opened")
+        me.click("Downloads"); me.see("nikkums.io"); shot("downloads")
+        me.click("Projects"); me.see("WiiCompiled"); shot("projects")
+        for _ in range(17): me.key("Down")
+        me.see("AppImage runtime"); shot("projects-end")
         me.back_to("Tournament")
         # The longest texts, in the languages that have their own. Only our words change: the disc was read in English.
-        for number, code, words in ((3, "fr", ("Aide et à propos", "Communauté de modding", "Projets", "Qui a fait ceci", "Crédits", "Signaler")),
-                                    (4, "es", ("Ayuda e información", "Comunidad de mods", "Proyectos", "Quién hizo esto", "Créditos", "Informar"))):
+        for number, code, words in ((3, "fr", ("Aide et à propos", "À propos", "Qui a fait ceci", "Licence", "Communauté", "À télécharger", "Projets")),
+                                    (4, "es", ("Ayuda e información", "Información", "Quién hizo esto", "Licencia", "Comunidad", "Descargas", "Proyectos"))):
             game.write(LANGUAGE, struct.pack(">I", number))
-            me.click("Help and about" if number == 3 else "Aide et à propos"); me.see(words[5]); shot(code + "-about")
-            me.click(words[4]); me.see(words[1]); shot(code + "-credits")
-            me.click(words[1]); me.see("Fortune Avenue"); shot(code + "-community")
-            me.back_to(words[1])
-            me.click(words[2]); me.see("WiiCompiled"); shot(code + "-projects")
-            me.back_to(words[1])
-            me.back_to(words[5])
-            me.click(words[3]); me.see("Nintendo"); shot(code + "-who")
-            me.key("Return"); me.see("Claude"); shot(code + "-ai")
-            me.key("Return"); time.sleep(2)
+            me.click("Help and about" if number == 3 else "Aide et à propos"); me.see(words[6])
+            for tab in words[6:3:-1]:
+                me.click(tab, whole=True); shot("%s-%s" % (code, tab.replace(" ", "-")))
+            me.click(words[1], whole=True); me.click(words[2]); me.see("Nintendo"); shot(code + "-who")
+            me.click(words[3]); me.see("GNU GPL"); shot(code + "-license")
             me.back_to(words[0])
         for name in ("F10", "H", "A"): me.key(name)
         time.sleep(2); shot("window")

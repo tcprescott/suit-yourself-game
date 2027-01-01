@@ -40,8 +40,13 @@ side of the panel free for a drawing; "With friends" has its QR code there.
 A panel with a `field` has that line as its first row and takes letters at once, for a screen that is only for typing.
 
 `tabs` lists the screens that share a panel, up to five. The keys and buttons for One and Two go to the next and the
-previous tab, and a click opens one. Each tab is a `Screen` of its own with the same `tabs` and `heading`; the heading is
+previous tab, and a click opens one. The prompts "Next tab" and "Previous tab" say so. The tab under the mouse gets a little
+larger and its name yellow, but it stays blue, because the open one is orange. Each tab is a `Screen` of its own with the same `tabs` and `heading`; the heading is
 the title that stays while the tabs change. "With friends" is hidden meanwhile, because it takes the same button.
+
+## Lists with details
+
+A list whose lines have something to read beside them, or more than one thing to do, is a [panel of its own](list-panels.md).
 
 ## Boards, texture packs, mods, replays and Miis
 
@@ -50,16 +55,18 @@ menu bar, so a download that was started in one shows in the other.
 
 - Boards: a [list to search](board-browser.md), with pictures, where boards can be downloaded, played, updated and
   removed. The board editor is a window, and there is a window with the same list.
-- Mods: OK turns a mod off or on. It stays in the folder; `Config.toml` has the names of those that are off
+- Mods: a [panel](mods-menu.md) with a switch for each. A mod that is off stays in the folder; `Config.toml` has the names of those that are off
   (`off` in `[mods]`).
-- Replays: OK starts the match at once.
+- Replays: a [list](list-panels.md) with who played, the rules and how it ended. OK starts the match at once, and the button below turns the
+  [match log](match-log.md) on or off.
+- Texture packs: a [list](list-panels.md) with what each pack is, where it can be downloaded, used and removed.
 - Miis: the list, the Mii maker, and adding from a file or from Dolphin.
 
 ## Long lists
 
 Six buttons fit on a screen, and ten lines in the list during a match. A longer list scrolls: up and down move it when
 the selection is at its edge, left and right move it six buttons at a time, and the wheel and the bar beside it work with
-the mouse. Going past the end leads back to the start. Every `Screen` gets this by itself.
+the mouse. The bar goes away while a message or question is open. Going past the end leads back to the start. Every `Screen` gets this by itself.
 
 Try to do without it: a menu whose entries are always the same should fit, by putting what belongs together on a panel or
 a screen of its own.
@@ -84,6 +91,7 @@ What a player does as part of playing belongs here. Tools such as the board edit
   first file is how it is done, the second is what there is.
 - `fs_game_menu_scroll.cpp`: the bar beside a long list.
 - `fs_game_menu_panel.cpp`: panels, their rows and tabs. `fs_game_menu_parts.h` is what these files share.
-- `fs_own_settings.cpp`: the settings. `fs_own_library.cpp`: boards, texture packs, mods and replays.
+- `fs_own_settings.cpp`: the settings. `fs_own_library.cpp`: boards and mods. `fs_own_packs.cpp`: texture packs.
+  `fs_own_replays.cpp`: replays.
   `fs_own_miis.cpp`: Miis. `fs_game_menu_match.cpp`: screens during a match.
 - `patches/52-volume.patch`: lets the settings read and change the volume.

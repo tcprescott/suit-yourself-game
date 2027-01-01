@@ -8,20 +8,25 @@
 
 #include "abi_bridge.h"
 #include "fs_board_browser.h"
+#include "fs_freeze.h"
 #include "fs_game_menu.h"
 #include "fs_icons.h"
 #include "fs_map_icons.h"
 #include "fs_mii_face.h"
 #include "fs_input.h"
+#include "fs_invitation.h"
 #include "fs_jump.h"
+#include "fs_list_panel.h"
 #include "fs_mouse.h"
 #include "fs_online_watch.h"
 #include "fs_party.h"
 #include "fs_party_join.h"
+#include "fs_prompts.h"
 #include "fs_report.h"
 #include "fs_room_browser.h"
 #include "fs_seats.h"
 #include "fs_speed.h"
+#include "fs_statistics_page.h"
 #include "fs_test_mode.h"
 #include "fs_test_state.h"
 #include "fs_title_label.h"
@@ -84,9 +89,11 @@ extern "C" void FS_KeyManagerUpdate(CpuContext* ctx) {
     const uint32_t scripted = FsTestMode::Buttons();
     uint32_t hold = FsInput::TakeButtons();
     OnlineWatch::NoteButtons(hold);
-    uint32_t other = FsMouse::TakePrompt() | FsJump::Buttons() | scripted;    // of no device in particular
+    uint32_t other = FsMouse::TakePrompt() | FsJump::Buttons() | FsGameMenu::Buttons() | scripted;    // of no device in particular
+    FsStatisticsPage::TakeButtons(hold, other);
     FsRoomBrowser::TakeButtons(hold, other);
     FsBoardBrowser::TakeButtons(hold, other);
+    FsListPanel::TakeButtons(hold, other);
     FsGameMenu::NextFrame();
     hold = FsPartyJoin::EveryFrame(hold | other, other);
     // The icons on screen follow the device in use. The other slots are real Wii Remotes.
@@ -101,12 +108,15 @@ extern "C" void FS_KeyManagerUpdate(CpuContext* ctx) {
     FsIcons::Update();
     FsMapIcons::Update();
     FsMiiFace::EveryFrame(ctx);
+    FsPrompts::EveryFrame(ctx);
     FsSpeed::NoteButtons(hold);
     FsTitleLabel::Update();
     FsUpdate::EveryFrame();
     FsJump::EveryFrame();
     FsTestState::EveryFrame();
     FsReport::EveryFrame();
+    FsInvitation::EveryFrame();
+    FsFreeze::Beat();
     const auto fill = [](uint32_t at, uint32_t buttons) {
         Memory::Write8(at + 0x02u, 1);
         Memory::Write32(at + 0x08u, buttons);

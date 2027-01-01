@@ -5,6 +5,7 @@ Without anything: starts the game, or opens the setup window when there is no fi
   --disc FILE   make the game from this disc file without a window, and then start it
   --rebuild     the same, from the disc that was used before
   --no-start    don't start it afterwards
+  --link LINK   alone: a link that the player opened, see links.py
 """
 import argparse
 import sys
@@ -12,9 +13,16 @@ from pathlib import Path
 
 
 def main():
-    from . import game
+    from . import game, links
     from .places import Places
     arguments = sys.argv[1:]
+    # Whoever makes a link decides what is in it, and on Windows quotes in it could look like more arguments. So nothing
+    # after the link counts.
+    if arguments[:1] == ["--link"]:
+        link = arguments[1] if len(arguments) > 1 else None    # Linux's menu starts the program without one
+        if link and links.deliver(Places(), link):
+            return
+        arguments = []
     extra = []
     if "--" in arguments:
         extra = arguments[arguments.index("--") + 1:]
@@ -37,19 +45,23 @@ def main():
         from .work import make
         shown = None
 
-        def progress(part, text):
+        def tell(now):
             nonlocal shown
-            now = f"{int(part * 100):3}%  {text}"
-            if now != shown:
-                shown = now
-                print(now, flush=True)
+            line = f"{int(now.part * 100):3}%  Step {now.step} of {now.steps}: {now.title}"
+            if line != shown:
+                shown = line
+                print(line, flush=True)
         try:
-            make(places, options.disc and options.disc.absolute(), progress)
+            make(places, options.disc and options.disc.absolute(), tell)
+            print("Done", flush=True)
         except Problem as problem:
             sys.exit(f"{problem}\nDetails: {places.log}")
     elif options.setup or not places.is_ready():
         from .window import Window
-        if not Window(places).run():
+        with links.SetupOpen(places):
+            finished = Window(places).run()
+        if not finished:
+            links.forget(places)
             return
     if not options.no_start:
         game.start(places, extra)

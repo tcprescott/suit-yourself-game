@@ -36,6 +36,7 @@
 #include "fs_match_log.h"
 #include "fs_match_setup.h"
 #include "fs_match_state.h"
+#include "fs_mod_cards.h"
 #include "fs_mods.h"
 #include "fs_mods_shared.h"
 #include "fs_online_match.h"
@@ -593,6 +594,7 @@ std::string Go(const std::string& command) {
         const auto card = Number(low, 1, kCards);
         if (!card) return "The venture cards are 1 to 128.";
         wish.act = [card = *card](CpuContext* ctx, uint32_t progress) {
+            if (!FsModCards::Works(card)) return std::string("This card needs districts, which Easy Rules don't have.");
             ReadyWalk(ctx, progress);    // some cards move the player
             FsEventSquares::PlayCard(static_cast<uint32_t>(card));
             ChangeMode(ctx, progress, kCardStep);

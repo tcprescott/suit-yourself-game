@@ -123,6 +123,16 @@ std::string Match(uint32_t progress) {
 }
 } // namespace
 
+void Note(const std::string& words, float x, float y) {
+    if (Path() == nullptr || words.empty()) return;
+    std::string out;
+    for (const char c : words) {
+        if (static_cast<unsigned char>(c) < 0x80) AddCharacter(out, static_cast<unsigned char>(c));
+        else out += c;
+    }
+    g_texts.push_back({std::move(out), "1.0", x, y});
+}
+
 void EveryFrame() {
     if (Path() == nullptr) return;
     static std::ofstream out(Path(), std::ios::binary | std::ios::trunc);

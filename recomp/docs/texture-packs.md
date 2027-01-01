@@ -19,4 +19,4 @@ under View > Resolution.
   with very many large pictures can still fill the graphics card's memory.
 - `runtime/src/fs_pack_resolution.cpp`, `patches/53-pack-resolution.patch`, `patches/50-aurora-graphics-card.patch`: the
   resolution. `resolution` under `[textures]` in `Config.toml` says whether it went up for a pack (`raised`) or is the
-  player's (`chosen`). `tests/pack_resolution.cpp` tests when it changes.
+  player's (`chosen`). `tests/unit/pack_resolution.cpp` tests when it changes.

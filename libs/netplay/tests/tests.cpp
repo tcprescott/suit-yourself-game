@@ -412,7 +412,7 @@ static void testRooms() {
 static void testFeatures() {
     World w;
     ClientConfig asks;
-    asks.features = kFeatureList | kFeatureWatch | kFeatureReturn;
+    asks.features = kFeatureList | kFeatureWatch | kFeatureReturn | kFeatureCrowd;
     Peer& host = w.add(asks);
     Peer& old = w.add();
     host.client.create(w.url(host), host.name, 1);
@@ -773,7 +773,7 @@ static void testPhones() {
     CHECK(host.count(Type::PhoneText) < 60 && host.client.inRoom() && guest.client.inRoom());
 
     std::vector<std::unique_ptr<Raw>> many;
-    for (size_t i = 0; i <= kMaxPhones; ++i) {
+    for (size_t i = 0; i <= kFewPhones; ++i) {
         many.push_back(std::make_unique<Raw>(w, path));
         CHECK(w.until([&, i] { many[i]->pump(); return many[i]->upgraded; }));
     }
@@ -782,6 +782,83 @@ static void testPhones() {
     host.client.leave();
     CHECK(w.until([&] { many[0]->pump(); return many[0]->code != 0; }));
     CHECK(many[0]->code == 4000 + static_cast<int>(ErrorCode::HostLeft));
+}
+
+// Hundreds of phones, in a room whose host asked for that.
+static void testCrowd() {
+    if (relayPort) return;    // The relay doesn't know it.
+    ServerConfig s;
+    s.joinsPerMinute = 20;
+    s.crowdJoinsPerMinute = 600;
+    World w(s);
+    ClientConfig asks;
+    asks.features = kFeatureCrowd;
+    Peer& host = w.slow(0, 50'000'000, asks);    // Its connection can be cut.
+    const std::string key(32, 'c');
+    const auto enter = [&](Peer& p, const std::string& with, const std::string& code) {
+        const int before = p.count(Type::Features);
+        CHECK(p.client.create(w.url(p), p.name, 100, 2, with, code) && w.until([&] { return p.count(Type::Features) > before; }));
+        return p.client.roomCode();
+    };
+    const std::string code = enter(host, key, ""), path = "/v2/phone/" + code;
+    CHECK(host.client.features() == kFeatureCrowd);
+    std::vector<std::unique_ptr<Raw>> many;
+    const auto pumpAll = [&] { for (auto& p : many) p->pump(); };
+    const auto fill = [&] { for (many.clear(); many.size() < kMaxPhones;) many.push_back(std::make_unique<Raw>(w, path)); };
+    fill();    // More than may join or be connected from one network otherwise.
+    CHECK(w.until([&] { return host.count(Type::PhoneJoined) == static_cast<int>(kMaxPhones); }));
+    Raw last(w, path);
+    CHECK(w.until([&] { last.pump(); return last.code != 0; }) && last.code == 4000 + static_cast<int>(ErrorCode::RoomFull));
+    many.back()->say(ws::Text, bytes("me"));
+    CHECK(w.until([&] { return host.count(Type::PhoneText) == 1; }) && host.seen.back().player == kMaxPhones - 1);
+
+    std::vector<uint8_t> everyone;
+    for (size_t i = 0; i < kMaxPhones; ++i) everyone.push_back(static_cast<uint8_t>(i));
+    CHECK(host.client.sendToPhones({{everyone, "one"}, {{3, 249}, "two"}, {{249}, "three"}}) && host.client.sendToPhone(249, "four"));
+    CHECK(w.until([&] { pumpAll(); return many[249]->texts.size() == 4 && many[3]->texts.size() == 2; }));
+    CHECK(many[249]->texts == std::vector<std::string>({"one", "two", "three", "four"}) && many[0]->texts == std::vector<std::string>({"one"}));
+    CHECK(!host.client.sendToPhones({{{}, "x"}}) && !host.client.sendToPhones({{{250}, "x"}}) && !host.client.sendToPhones({{{1}, "\xC2"}}));
+    CHECK(!host.client.sendToPhones({{{1}, std::string(kMaxToPhone, 'a')}, {{1}, std::string(kMaxToPhone, 'a')}, {{1}, std::string(kMaxToPhone, 'a')}, {{1}, std::string(kMaxToPhone, 'a')}}));
+
+    // The host comes back, and the phones do too. Then the same after the server has restarted.
+    w.links[0]->cut();
+    CHECK(w.until([&] { pumpAll(); return many[200]->code == 4000 + static_cast<int>(ErrorCode::HostAway); }));
+    fill();
+    Peer& again = w.add(asks);
+    CHECK(enter(again, key, code) == code && again.client.features() == kFeatureCrowd);
+    CHECK(w.until([&] { return again.count(Type::PhoneJoined) == static_cast<int>(kMaxPhones); }));
+    many.clear();
+    w.crash();
+    CHECK(w.until([&] { return again.count(Type::Closed) == 1; }));
+    w.start();
+    Peer& third = w.add(asks);
+    CHECK(enter(third, key, code) == code);
+    fill();
+    CHECK(w.until([&] { return third.count(Type::PhoneJoined) == static_cast<int>(kMaxPhones); }));
+
+    // What one message costs 250 times is counted 250 times.
+    for (int i = 0; i < 4; ++i) CHECK(third.client.sendToPhone(kEveryone, std::string(5'000, 'x')));
+    w.settle(200);
+    CHECK(third.client.inRoom());
+    for (int i = 0; i < 4; ++i) third.client.sendToPhones({{everyone, std::string(kMaxToPhone, 'x')}});
+    CHECK(w.until([&] { pumpAll(); return !third.client.inRoom(); }) && third.error() == ErrorCode::TooMuchData);
+
+    // Who doesn't ask has a small room, and can't send to many at once.
+    Peer& old = w.add();
+    w.open(old);
+    CHECK(!old.client.sendToPhones({{{1}, "x"}}));
+    Raw sly(w, "/v2/create?max=2");
+    CHECK(w.until([&] { sly.pump(); return sly.upgraded; }));
+    sly.say(ws::Binary, {static_cast<uint8_t>(Msg::ToPhones), 1, 0, 0, 1, 'x'});
+    CHECK(w.until([&] { sly.pump(); return sly.code != 0; }) && sly.error == ErrorCode::BadMessage);
+    for (const Bytes& bad : {Bytes{1}, Bytes{0, 0, 0}, Bytes{1, 250, 0, 0}, Bytes{1, 0, 0, 2, 'x'}, Bytes{1, 0, 255, 255}, Bytes{200, 1, 2}}) {
+        Raw liar(w, "/v2/create?max=2&features=8");
+        CHECK(w.until([&] { liar.pump(); return liar.upgraded; }));
+        Bytes all{static_cast<uint8_t>(Msg::ToPhones)};
+        all.insert(all.end(), bad.begin(), bad.end());
+        liar.say(ws::Binary, all);
+        CHECK(w.until([&] { liar.pump(); return liar.code != 0; }) && liar.error == ErrorCode::BadMessage);
+    }
 }
 
 // People who only watch hear what the players tell everyone, and nobody hears them.
@@ -1489,7 +1566,7 @@ struct HostileServer {
                 case Type::PlayerJoined: CHECK(who < 4 && isValidName(e.text) && players.insert(who).second); break;
                 case Type::PlayerLeft: CHECK(who != self && players.erase(who) == 1); break;
                 case Type::Data: CHECK(who != self && players.count(who) && e.data.size() <= kMaxData); break;
-                case Type::PhoneJoined: CHECK(self == kHostId && who < 8 && phones.insert(who).second); break;
+                case Type::PhoneJoined: CHECK(self == kHostId && who < static_cast<int>(kFewPhones) && phones.insert(who).second); break;
                 case Type::PhoneLeft: CHECK(phones.erase(who) == 1); break;
                 case Type::PhoneText: CHECK(phones.count(who) && isValidText(e.text) && e.text.size() <= kMaxFromPhone); break;
                 default: break;
@@ -1586,7 +1663,7 @@ static void testHostileServer() {
     refuses(false, {asGuest, named(0, "Host")});
     refuses(false, {asGuest, named(4, "Fifth")});
     refuses(false, {asGuest, one(Msg::PhoneJoined, 0)});  // Phones are the host's.
-    refuses(true, {asHost, one(Msg::PhoneJoined, 8)});
+    refuses(true, {asHost, one(Msg::PhoneJoined, 8)});  // Nobody asked for more.
     refuses(true, {asHost, one(Msg::PhoneJoined, 0), one(Msg::PhoneJoined, 0)});
     refuses(false, {asGuest, one(Msg::RoomLocked, 1)});
 
@@ -1978,7 +2055,7 @@ int main(int argc, char** argv) {
         {"protocol", testProtocol, false},     {"rooms", testRooms, true},           {"sending", testSending, true},
         {"coming back", testComingBack, true}, {"features", testFeatures, true}, {"return", testReturn, false}, {"restart", testRestart, false}, {"delivery", testDelivery, false}, {"room list", testRoomList, true}, {"watchers", testWatchers, true},
         {"longest room", testLongestRoom, false},
-        {"phones", testPhones, true},          {"quiet", testQuiet, true},           {"match", testMatch, true},           {"slow match", testSlowMatch, true},
+        {"phones", testPhones, true}, {"crowd", testCrowd, false},          {"quiet", testQuiet, true},           {"match", testMatch, true},           {"slow match", testSlowMatch, true},
         {"drop out", testDropOut, true},       {"host leaves", testHostLeaves, true}, {"silence", testSilence, false},
         {"listening", testListening, false},
         {"stalled", testStalled, false},       {"connecting", testConnecting, false}, {"hostile input", testHostileInput, true},

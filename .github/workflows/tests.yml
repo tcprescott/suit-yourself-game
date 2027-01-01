@@ -1,0 +1,19 @@
+# Runs the small tests in recomp/tests/unit, which try the game's rules without the game.
+name: Unit tests
+on:
+  pull_request:
+    paths: &paths ["recomp/runtime/**", "recomp/tests/unit/**", "recomp/tests/unit.sh", ".github/workflows/tests.yml"]
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - run: recomp/tests/unit.sh

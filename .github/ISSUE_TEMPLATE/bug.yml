@@ -24,7 +24,7 @@ body:
     attributes:
       label: Version of Suit Yourself
       description: It is in the title screen's corner, in Help > About (F10), and in the name of the file you installed.
-      placeholder: 0.2.0
+      placeholder: 0.3.0
     validations:
       required: true
   - type: dropdown

@@ -4,7 +4,7 @@ The game gets a mouse of its own. The real one is not used, and the window may b
 
   input.py FILE move X Y              point there: X and Y from 0 to 1 across the window, from the top left
   input.py FILE click [X Y] [BUTTON]  move there first, if given; BUTTON is left (default), middle, right, back or forward
-  input.py FILE drag X Y X2 Y2        hold the left button from one place to another
+  input.py FILE drag X Y X2 Y2 [FRAMES]   hold the left button from one place to another, in ten steps of so many frames
   input.py FILE wheel STEPS           turn the wheel up, or down if negative
   input.py FILE key NAME [FRAMES]     press a key by SDL's name for it: F10, Return, "Left Shift"; held for 4 frames
   input.py FILE pad [KIND] [N]        connect a controller: xbox (default), playstation or nintendo; N from 0 to 3
@@ -37,11 +37,11 @@ def click(*args):
     return press(*args)
 
 
-def drag(x, y, x2, y2):
+def drag(x, y, x2, y2, frames=1):
     x, y, x2, y2 = map(float, (x, y, x2, y2))
     lines = move(x, y) + ["wait 3", "down 1", "wait 3"]
     for i in range(1, 11):
-        lines += move(x + (x2 - x) * i / 10, y + (y2 - y) * i / 10) + ["wait 1"]
+        lines += move(x + (x2 - x) * i / 10, y + (y2 - y) * i / 10) + [f"wait {int(frames)}"]
     return lines + ["wait 3", "up 1"]
 
 

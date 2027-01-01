@@ -105,6 +105,8 @@ public:
     bool listRoom(const Listing& listing);  // Also to change what it says.
     bool unlistRoom();
     bool sendToPhone(uint8_t phone, const std::string& text);  // Or kEveryone.
+    // With kFeatureCrowd: all of these in one message, of at most kMaxData bytes with 3 more for each and one for each phone.
+    bool sendToPhones(const std::vector<PhoneText>& texts);
     // Nobody can watch before this, or if the server lacks kFeatureWatch. With Nobody, those who do are sent away.
     // OwnCode has a code of its own, which arrives as an event; with Ask, each of them waits for letWatcherIn.
     void allowWatchers(Watching who);

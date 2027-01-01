@@ -11,7 +11,8 @@ WITHOUT = ("dawn_prebuilt", "sqlite3")
 # Which of the pinned license texts (pins.json) go with which system.
 ONLY = {"DirectX-Shader-Compiler.txt": "windows", "AppImage-runtime.txt": "linux", "Apple-Public-Source-License.txt": "macos"}
 
-READ_ME = """Suit Yourself {version} is free software under the GNU General Public License, version 3 (LICENSE.txt).
+READ_ME = """Suit Yourself {version}'s own code and art are free software under the GNU General Public License, version 3
+(LICENSE.txt).
 
 Its complete source code is at https://github.com/tcprescott/suit-yourself-game, under the tag v{version}.
 installer/build.sh there makes this installer. It gets WiiCompiled (https://github.com/patchzyy/Wiicompiled), commit {base},
@@ -26,7 +27,9 @@ vcruntime140*.dll and msvcp140*.dll (Windows only) are Microsoft's C++ runtime l
 Microsoft's terms for Visual Studio's distributable code.
 Portions of this software are copyright (c) 2026 The FreeType Project (https://freetype.org). All rights reserved.
 
-Nothing of Fortune Street is in the installer. Suit Yourself is not made or endorsed by Nintendo or Square Enix.
+Nothing of Fortune Street is in the installer, and these licenses don't cover it. The original game remains under its
+owners' copyright, also the parts of it that are in the game made from your disc. So don't pass that finished game on.
+Suit Yourself is not made or endorsed by Nintendo or Square Enix.
 """
 
 

@@ -6,7 +6,7 @@ up, on [a panel with tabs](own-menus.md#panels), and saves it in the `tournament
 organiser sends that file, and the players put it in the same folder.
 Renaming the file renames the preset. It is a text file; [`libs/matchsetup`](../../libs/matchsetup/README.md) explains it.
 
-"Play" asks for the players and their characters, as Free Play does, and then starts the match without the list of
+The [list](list-panels.md) shows what each preset has, with the organiser's notes, and plays, changes or deletes it. "Play" asks for the players and their characters, as Free Play does, and then starts the match without the list of
 boards and the match settings. Afterwards everything of the player's own is back.
 
 - A custom board travels inside the file, so nobody has to install it, and it doesn't join the list of boards. It has to

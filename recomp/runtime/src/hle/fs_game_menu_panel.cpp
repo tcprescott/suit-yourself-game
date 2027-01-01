@@ -60,6 +60,11 @@ std::array<std::array<Made, kMostChoices>, kMostRows> g_values;
 std::array<Made, kMostTabs> g_tabs;
 std::vector<Row> g_rows;    // as they are shown, for clicks
 int g_clickedTab = -1;
+// The tab under the mouse, and what was changed about it.
+struct Pointed {
+    uint32_t button = 0, text = 0;
+    std::array<uint32_t, 2> colours{};
+} g_pointed;
 std::map<uint32_t, float> g_letters;    // by button: how wide its letters are by design
 
 // The names are narrower when a drawing takes part of the panel.
@@ -150,7 +155,38 @@ void PickNext(const Row& row, int step) {
     const int to = step == 0 ? (row.at + 1) % count : std::clamp(row.at + step, 0, count - 1);
     if (to != row.at && row.pick) row.pick(to);
 }
+
+constexpr uint32_t kAnimation = 0xB0, kTextColours = 0xDC;    // nw4r::lyt::TextBox's: at the top and at the bottom
+void UnpointTab(CpuContext* ctx) {
+    const Pointed was = std::exchange(g_pointed, {});
+    if (was.button == 0) return;
+    Write(Memory::Read32(Memory::Read32(was.button + kLayout) + kRootPane), kScale, kTabScale, kTabScale);
+    if (was.text != 0) for (uint32_t i = 0; i < 2; ++i) Memory::Write32(was.text + kTextColours + i * 4, was.colours[i]);
+    Call(ctx, 0x8016CCB0u, {was.button});    // Deactivate
+}
 } // namespace
+
+// It gets a little larger, and its name yellow. It stays blue, because the open tab is the orange one.
+void PointAtTab(CpuContext* ctx, uint32_t ui, int tab) {
+    if (ui != g_ui || ui == 0) return;
+    const Made* made = tab >= 0 && static_cast<size_t>(tab) < g_tabs.size() ? &g_tabs[static_cast<size_t>(tab)] : nullptr;
+    const uint32_t button = made != nullptr && made->shown && !made->lit ? made->button : 0;
+    if (button == g_pointed.button) return;
+    const Stack stack(ctx);
+    UnpointTab(ctx);
+    if (button == 0) return;
+    constexpr float kLarger = 1.08f;
+    constexpr uint32_t kYellow = 0xFFF05AFF;
+    const uint32_t layout = Memory::Read32(button + kLayout), text = Pane(ctx, layout, GetNames(ctx).footText);
+    Write(Memory::Read32(layout + kRootPane), kScale, kTabScale * kLarger, kTabScale * kLarger);
+    Memory::Write32(button + kAnimation, 0);    // or it would go on changing the button
+    g_pointed = {button, text, {}};
+    if (text == 0) return;
+    for (uint32_t i = 0; i < 2; ++i) {
+        g_pointed.colours[i] = Memory::Read32(text + kTextColours + i * 4);
+        Memory::Write32(text + kTextColours + i * 4, kYellow);
+    }
+}
 
 parts::PanelNames parts::GetPanelNames(CpuContext* ctx) {
     const Names& names = GetNames(ctx);
@@ -163,6 +199,7 @@ void parts::ForgetPanel() {
     g_tabs = {};
     g_rows.clear();
     g_clickedTab = -1;
+    g_pointed = {};
     g_letters.clear();
 }
 
@@ -202,6 +239,7 @@ void parts::ShowPanel(CpuContext* ctx, uint32_t ui, const std::vector<Button>& l
     if (ui != g_ui || list.size() != kMostRows + kMostFeet) return;
     const Names& names = GetNames(ctx);
     const Stack stack(ctx);
+    UnpointTab(ctx);    // until the mouse is looked at again
     const auto show = [&](Made& made, const Wanted* want, uint32_t text, float scale = 1) {
         if (made.button == 0) return;
         if (made.shown != (want != nullptr)) Call(ctx, 0x8016BD98u, {made.button, want != nullptr});
@@ -221,7 +259,7 @@ void parts::ShowPanel(CpuContext* ctx, uint32_t ui, const std::vector<Button>& l
     Write(panel, kPlace, box.x, box.y);
     Write(panel, kSize, box.width, box.height);
     if (tabs) {
-        constexpr uint32_t kAnimation = 0xB0, kStill = 0;
+        constexpr uint32_t kStill = 0;
         const std::vector<const Screen*> screens = g_shown->tabs();
         const float each = kTabsWidth / static_cast<float>(std::max<size_t>(1, screens.size()));
         for (size_t i = 0; i < g_tabs.size(); ++i) {

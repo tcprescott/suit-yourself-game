@@ -1,0 +1,15 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -11,2 +11,3 @@
+ #include "fs_settings.h"
++#include "fs_statistics_page.h"
+ #include "fs_title_label.h"
+@@ -2083,2 +2084,3 @@
+     FsMiiMaker::BetweenFrames();
++    FsStatisticsPage::BetweenFrames();
+     FsParty::BetweenFrames();
+@@ -2174,2 +2176,3 @@
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsTitleLabel::Draw();
++    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsStatisticsPage::Draw();
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsParty::Draw();

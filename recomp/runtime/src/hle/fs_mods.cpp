@@ -26,6 +26,7 @@
 #include <toml.hpp>
 
 #include "abi_bridge.h"
+#include "fs_audience.h"
 #include "fs_builtin_mods.h"
 #include "fs_event_squares.h"
 #include "fs_match_log.h"
@@ -177,7 +178,9 @@ public:
         return FsModMemory::InMatch() ? std::optional(FsModMemory::Chance()) : std::nullopt;
     }
     std::optional<std::int32_t> recall(std::uint32_t key) override { return FsModMemory::Recall(key); }
-    bool remember(std::uint32_t key, std::optional<std::int32_t> value) override { return FsModMemory::Remember(key, value); }
+    bool remember(std::uint32_t key, std::optional<std::int32_t> value) override { return !FsAudience::Reserved(key) && FsModMemory::Remember(key, value); }
+    bool ask(const scripting::Question& question) override { return FsAudience::Ask(question); }
+    bool giveCard(int player, int card) override { return FsAudience::GiveCard(player, card); }
     bool addCash(int player, std::int32_t amount) override {
         FsModCards::AddCash(player, amount);
         return true;
@@ -594,13 +597,13 @@ void OnPrint(std::function<void(const std::string&, const std::string&)> print) 
 
 void DrawSettings() {
     const auto mods = List();
-    bool own = false, builtIn = false;
+    if (mods.empty() || mods.front().builtIn) ImGui::TextUnformatted("You have no mods of your own.");
+    const BuiltInMod* before = nullptr;
     for (const auto& mod : mods) {
-        if (mod.builtIn && !builtIn) {
-            if (!own) ImGui::TextUnformatted("You have no mods of your own.");
-            ImGui::SeparatorText("Built in");
-        }
-        (mod.builtIn ? builtIn : own) = true;
+        // The same groups as in the game's own menu (fs_mods_menu.cpp).
+        if (mod.builtIn && (before == nullptr || before->group != mod.builtIn->group))
+            ImGui::SeparatorText(mod.builtIn->group == ModGroup::Rules ? "Built in: rules" : mod.builtIn->group == ModGroup::Computers ? "Built in: computers" : "Built in: looks");
+        before = mod.builtIn;
         const char* state = mod.chosenOff ? "off" : mod.state == Listed::State::On ? "on" : mod.state == Listed::State::Off ? "switched off" : mod.files ? "replaces files" : "not loaded";
         bool on = !mod.chosenOff;
         ImGui::PushID(mod.name.c_str());
@@ -608,7 +611,7 @@ void DrawSettings() {
         ImGui::PopID();
         ImGui::SameLine();
         ImGui::Text("%s: %s", mod.name.c_str(), state);
-        if (mod.builtIn && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", mod.builtIn->about);
+        if (mod.builtIn && ImGui::IsItemHovered()) ImGui::SetTooltip("Original: %s\nWith this mod: %s", mod.builtIn->original.english, mod.builtIn->changed.english);
         if (!mod.script.empty()) {
             ImGui::SameLine();
             ImGui::PushID(mod.name.c_str());
@@ -639,7 +642,8 @@ int Land(int player, int square, int card) {
     g_stopped = false;
     auto* host = Listeners("land");
     if (!host || g_turnCards >= kTurnCards) return card;
-    const int chosen = host->numberAt("land", player, square, card, 0, kCards);
+    int chosen = host->numberAt("land", player, square, card, 0, kCards);
+    if (chosen != card && !FsModCards::Works(chosen)) chosen = card;
     WriteLog();
     if (chosen != card) {
         const MatchLog::Step step("land_card", {{"player", player}, {"square", square}, {"card", chosen}});
@@ -655,6 +659,7 @@ int Land(int player, int square, int card) {
 void BeforeStep(CpuContext* ctx) {
     if (!g_host) return;
     const uint32_t progress = ctx->gpr[3];
+    FsAudience::BeforeStep(ctx);
     const uint32_t step = Memory::Read32(progress + kStep);
     if (step == kStepTurnStart) g_turnCards = 0;
     if (step == kStepStop) g_stopped = true;
@@ -662,7 +667,11 @@ void BeforeStep(CpuContext* ctx) {
     const uint32_t player = Memory::Read32(progress + kTurnPlayer);
     if (player >= kPlayerCount) return;
     const int square = static_cast<int32_t>(Memory::Read32(kPlayers + player * kPlayerSize + kPosition));
-    const int card = Land(static_cast<int>(player), square, 0);
+    int card = Land(static_cast<int>(player), square, 0);
+    if (card == 0 && g_turnCards < kTurnCards && (card = FsAudience::TakeCard(static_cast<int>(player))) != 0) {
+        ++g_turnCards;
+        MatchLog::Event("given_card", {{"player", static_cast<int>(player)}, {"card", card}});
+    }
     if (card == 0) return;
     FsEventSquares::PlayCard(static_cast<uint32_t>(card));
     const CpuContext saved = *ctx;

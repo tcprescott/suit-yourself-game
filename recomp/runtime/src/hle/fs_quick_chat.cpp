@@ -79,7 +79,7 @@ std::string MuteLabel(uint8_t player) {
 uint32_t ColorOf(uint8_t player) {
     using FsMatchLines::Color;
     for (int seat = 0; seat < 4 && OnlineMatch::Playing(); ++seat)
-        if (OnlineMatch::PlayerOf(seat) == player) return FsMatchLines::SeatColor(seat);
+        if (OnlineMatch::PlayerOf(seat) == player) return OnlineMatch::InMatch() ? FsMatchLines::SeatColor(seat) : FsMatchLines::kNeutral;
     constexpr std::array<uint32_t, netplay::kMaxPlayers> kPlaces = {Color(230, 80, 70), Color(60, 125, 235), Color(50, 165, 90), Color(225, 180, 30)};
     return IsPlayer(player) ? kPlaces[player] : FsMatchLines::kNeutral;
 }

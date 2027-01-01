@@ -10,6 +10,7 @@
 
 #include "custom_boards.h"
 #include "fs_game_menu_parts.h"
+#include "fs_list_panel.h"
 #include "fs_mods.h"
 #include "fs_online_menu.h"
 #include "fs_online_room.h"
@@ -146,27 +147,36 @@ Field& DescriptionField() {
 
 std::string Undecided() { return Words("not decided", "à choisir", "por decidir"); }
 
+std::vector<FsListPanel::Entry> BoardLines(int tab) {
+    std::vector<FsListPanel::Entry> lines;
+    const auto add = [&](BoardKind kind, const std::string& key, const std::string& name) {
+        const bool chosen = kind == g_boardKind && name == g_board;
+        lines.push_back({.key = key,
+                         .name = name.empty() ? Undecided() : name,
+                         .mark = chosen ? Words("Chosen", "Choisi", "Elegido") : std::string(),
+                         .texts = {{"", Words("The list of rooms shows this board. You still choose the real one before the match.", "La liste des salles montre ce plateau. Vous choisissez le vrai avant la partie.",
+                                              "La lista de salas muestra este tablero. El de verdad lo eliges antes de la partida.")}},
+                         .actions = {{Words("Choose", "Choisir", "Elegir"), [kind, name] {
+                                          g_boardKind = kind;
+                                          g_board = name;
+                                          Back();
+                                      }}}});
+    };
+    if (tab == 0) {
+        add(BoardKind::Undecided, "", "");
+        for (const std::string& name : matchsetup::boardNames()) add(BoardKind::Original, name, name);
+    } else {
+        for (const CustomBoards::Choice& board : CustomBoards::Choices()) add(BoardKind::Custom, std::to_string(board.map), board.name.empty() ? "Custom board" : board.name);
+    }
+    return lines;
+}
+
 const Screen& Boards() {
-    static const Screen screen{
-        .title = [] { return Words("Which board?", "Quel plateau ?", "¿Qué tablero?"); },
-        .buttons = [] {
-            const auto choose = [](BoardKind kind, const std::string& name) {
-                return Button{name.empty() ? Undecided() : name,
-                              kind == BoardKind::Custom ? Words("A custom board.", "Un plateau personnalisé.", "Un tablero propio.")
-                              : kind == BoardKind::Original ? Words("A board of the original game.", "Un plateau du jeu original.", "Un tablero del juego original.") : "",
-                              [kind, name] {
-                                  g_boardKind = kind;
-                                  g_board = name;
-                                  Back();
-                              }};
-            };
-            std::vector<Button> all{choose(BoardKind::Undecided, "")};
-            for (const std::string& name : matchsetup::boardNames()) all.push_back(choose(BoardKind::Original, name));
-            for (const CustomBoards::Choice& board : CustomBoards::Choices()) all.push_back(choose(BoardKind::Custom, board.name.empty() ? "Custom board" : board.name));
-            return all;
-        },
-        .parent = &Form(),
-        .icon = 3};
+    static const FsListPanel::List list{
+        .tabs = [] { return std::vector<std::string>{Words("Original", "Originaux", "Originales"), Words("Custom", "Personnalisés", "Propios")}; },
+        .entries = BoardLines,
+        .empty = [](int) { return Words("You have no custom boards.", "Vous n'avez pas de plateau personnalisé.", "No tienes tableros propios."); }};
+    static const Screen screen = FsListPanel::MakeScreen(list, {.title = [] { return Words("Which board?", "Quel plateau ?", "¿Qué tablero?"); }, .parent = &Form(), .icon = 3});
     return screen;
 }
 

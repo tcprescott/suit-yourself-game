@@ -2,7 +2,7 @@
 name: Mods
 on:
   pull_request:
-    paths: &paths ["libs/scripting/**", "libs/modeditor/**", "tools/modcheck/**", "recomp/docs/mods.md", "recomp/docs/modding/**", "recomp/runtime/include/fs_mod_events.h", "recomp/runtime/**/fs_mod_check.*", ".github/workflows/mods.yml"]
+    paths: &paths ["libs/scripting/**", "libs/modeditor/**", "tools/modcheck/**", "recomp/docs/mods.md", "recomp/docs/modding/**", "recomp/runtime/include/fs_mod_events.h", "recomp/runtime/include/fs_mod_saved.h", "recomp/runtime/**/fs_mod_check.*", ".github/workflows/mods.yml"]
   push:
     branches: [main]
     paths: *paths
@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: cmake -S tools/modcheck -B build -DCMAKE_BUILD_TYPE=Release -DSCRIPTING_TESTS=ON
-      - run: cmake --build build --target modcheck modcheck_tests scripting_tests scripting_match_tests -j 4
+      - run: cmake --build build --target modcheck modcheck_tests mod_copies scripting_tests scripting_match_tests -j 4
       - run: ctest --test-dir build --output-on-failure
       - run: cmake -S libs/modeditor -B build-editor -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_LUAU="$PWD/build/_deps/luau-src"
       - run: cmake --build build-editor --target modeditor_tests -j 4

@@ -183,6 +183,7 @@ class Host::Mod {
         int play;
     };
     std::map<int, Card> cards;
+    std::optional<TeamVote> vote;
 
   private:
     template <class T>
@@ -285,6 +286,18 @@ class Host::Mod {
         return 0;
     }
 
+    // game.team_vote(teams, seconds)
+    static int voteInTeams(lua_State* L) {
+        Mod* mod = of(L);
+        const double teams = lua_isnoneornil(L, 1) ? TeamVote{}.teams : wholeNumber(L, 1);
+        const double seconds = lua_isnoneornil(L, 2) ? TeamVote{}.seconds : wholeNumber(L, 2);
+        if (!mod->loading_) luaL_error(L, "game.team_vote only works while the mod is loading");
+        if (teams < 1 || teams > kMostTeams) luaL_error(L, "game.team_vote takes 1 to %d teams", kMostTeams);
+        if (seconds < kLeastVoteSeconds || seconds > kMostVoteSeconds) luaL_error(L, "game.team_vote takes %d to %d seconds", kLeastVoteSeconds, kMostVoteSeconds);
+        mod->vote = TeamVote{static_cast<int>(teams), static_cast<int>(seconds)};
+        return 0;
+    }
+
     // game.card(number, {text = "...", play = function(player) ... end})
     static int card(lua_State* L) {
         Mod* mod = of(L);
@@ -360,6 +373,49 @@ class Host::Mod {
         const std::int32_t given = wanted < 0 ? -std::min(-wanted, canPay(L, player)) : std::min(wanted, canTake(L, player));
         addCash(L, player, given);
         lua_pushnumber(L, given);
+        return 1;
+    }
+
+    // A text for the audience: not empty, without line breaks and the like.
+    static std::string shortText(lua_State* L, int at, std::size_t most, const char* what) {
+        std::size_t size = 0;
+        const char* text = lua_type(L, at) == LUA_TSTRING ? lua_tolstring(L, at, &size) : nullptr;
+        if (!text) luaL_error(L, "%s has to be text, in quotes", what);
+        if (size == 0 || size > most) luaL_error(L, "%s has 1 to %d letters", what, static_cast<int>(most));
+        for (std::size_t i = 0; i < size; ++i)
+            if (static_cast<unsigned char>(text[i]) < 0x20 || text[i] == 0x7F) luaL_error(L, "%s has to be one line", what);
+        return std::string(text, size);
+    }
+
+    // game.ask(name, question, choices, turns): returns whether it was asked. The answer comes in audience_chose.
+    static int ask(lua_State* L) {
+        luaL_checktype(L, 3, LUA_TTABLE);
+        const int count = lua_objlen(L, 3);
+        if (count < 2 || count > static_cast<int>(kMostChoices)) luaL_error(L, "game.ask needs 2 to %d choices", static_cast<int>(kMostChoices));
+        const double turns = lua_isnoneornil(L, 4) ? 0 : wholeNumber(L, 4);
+        if (!lua_isnoneornil(L, 4) && (turns < 1 || turns > kMostVotingTurns)) luaL_error(L, "game.ask takes 1 to %d turns", kMostVotingTurns);
+        mayPay(L, "game.ask");
+        Question question;
+        question.name = shortText(L, 1, kLongestQuestionName, "the name of a question");
+        question.text = shortText(L, 2, kLongestQuestion, "a question");
+        question.turns = static_cast<int>(turns);
+        for (int i = 1; i <= count; ++i) {
+            lua_rawgeti(L, 3, i);
+            if (lua_isuserdata(L, -1)) question.choices.emplace_back(Player{*static_cast<int*>(luaL_checkudata(L, -1, "Player"))});
+            else question.choices.emplace_back(shortText(L, lua_gettop(L), kLongestChoice, "a choice"));
+            lua_pop(L, 1);
+        }
+        lua_pushboolean(L, of(L)->game_.ask(question));
+        return 1;
+    }
+
+    // game.give_card(player, card): they get it where they stop next. Returns whether they will.
+    static int giveCard(lua_State* L) {
+        const int player = *static_cast<int*>(luaL_checkudata(L, 1, "Player"));
+        const double number = wholeNumber(L, 2);
+        if (number < 1 || number > kVentureCards) luaL_error(L, "there is no card %d, only 1 to %d", static_cast<int>(number), kVentureCards);
+        mayPay(L, "game.give_card");
+        lua_pushboolean(L, inPlay(L, player) && of(L)->game_.giveCard(player, static_cast<int>(number)));
         return 1;
     }
 
@@ -633,6 +689,12 @@ class Host::Mod {
         lua_setfield(L, -2, "pay");
         lua_pushcfunction(L, give, "give");
         lua_setfield(L, -2, "give");
+        lua_pushcfunction(L, ask, "ask");
+        lua_setfield(L, -2, "ask");
+        lua_pushcfunction(L, giveCard, "give_card");
+        lua_setfield(L, -2, "give_card");
+        lua_pushcfunction(L, voteInTeams, "team_vote");
+        lua_setfield(L, -2, "team_vote");
         lua_newtable(L);
         lua_pushcfunction(L, gameIndex, "game");
         lua_setfield(L, -2, "__index");
@@ -829,6 +891,12 @@ Host::Mod* Host::cardOwner(int card) const {
     for (auto mod = mods_.rbegin(); mod != mods_.rend(); ++mod)
         if ((*mod)->active && (*mod)->cards.count(card) != 0) return mod->get();
     return nullptr;
+}
+
+std::optional<TeamVote> Host::teamVote() const {
+    for (auto mod = mods_.rbegin(); mod != mods_.rend(); ++mod)
+        if ((*mod)->active && (*mod)->vote) return (*mod)->vote;
+    return std::nullopt;
 }
 
 const std::string* Host::cardText(int card) const {

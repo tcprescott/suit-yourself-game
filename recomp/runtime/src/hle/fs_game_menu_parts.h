@@ -40,6 +40,8 @@ struct ScrollPlace { float x = 0, top = 0, bottom = 0; };
 size_t Scrolled(size_t first, int by, size_t fit, size_t all);
 // Call it in every frame in which the list can be used.
 void ShowBar(const ScrollPlace& place, size_t first, size_t fit, size_t all);
+// At once, for a message: the bar is drawn over the game's picture, so it would be on top.
+void HideBar();
 // The first line that shows, while the mouse drags the bar.
 std::optional<size_t> DragBar();
 

@@ -36,7 +36,7 @@ game.on("salary", function(player, amount)
 end)
 ```
 
-These are asked once each time the thing happens: `turn_begins`, `dice`, `land`, `venture_card`, `venture_cash`, `arcade_prize`,
+These are asked once each time the thing happens: `turn_begins`, `audience_chose`, `dice`, `land`, `venture_card`, `venture_cash`, `arcade_prize`,
 `arcade_setting`, `commission`, `dividend` and `goes_bankrupt`.
 
 ## Remembering things
@@ -63,7 +63,7 @@ game.on("salary", function(player, amount)
 end)
 ```
 
-It holds whole numbers, is nil until you set it, and can only be changed in `turn_begins`, `land`, `venture_cash` and the `play` of
+It holds whole numbers, is nil until you set it, and can only be changed in `turn_begins`, `audience_chose`, `land`, `venture_cash` and the `play` of
 a [card of your own](../mods.md#cards-of-your-own). For yes and no, use 1 and nil. [The whole match](../mods.md#the-whole-match) has the details. Constants and tables that never change
 are fine too.
 
@@ -88,6 +88,11 @@ end)
 
 The [details](../mods.md#moving-cash) are in the list. To change an amount that the game pays anyway, such as a salary, answer its
 event instead.
+
+## Asking people who watch
+
+`game.ask` puts a question to everyone whose phone is in the room without a place, and `audience_chose` brings the result a round later:
+[Asking the audience](audience.md).
 
 ## What players look like before a match
 
@@ -140,7 +145,7 @@ it failed in the game, whose own answer then counted. Saving the mod again switc
 | `attempt to call a nil value` | A function that doesn't exist here, such as `math.random` |
 | `attempt to perform arithmetic (...) on nil` | A value is missing. `square.owner` is nil when nobody owns the shop, and so are all shop fields on other squares |
 | `no match is being played yet`, `only works during a match` | `game.players`, `game.random`, memory and the like outside a match, or outside a handler. After `left as it is` the mod is still on: only that answer was skipped |
-| `memory can't be changed in this event`, `game.give can't be used in this event` | Only in `turn_begins`, `land`, `venture_cash` and a card's `play` |
+| `memory can't be changed in this event`, `game.give can't be used in this event` | Only in `turn_begins`, `audience_chose`, `land`, `venture_cash` and a card's `play` |
 | `no room left in memory` | All mods together can keep 382 numbers |
 | `ran for too long` | Probably an endless loop |
 | `not enough memory` | A table or text that keeps growing |

@@ -7,6 +7,9 @@ meanings are the original's, with these changes:
 - Boom squares are red stars. The original gives them the same yellow star as boon squares.
 - [Event squares](custom-boards.md#event-squares) are a purple "!".
 
+The square where a one-way door leads to (type 0x22, "one-way alley end") has no icon, as in the original. The game reads past the
+end of its picture for it and finds nothing to draw. Ours is black there, so these squares get an empty place in it instead.
+
 The arrows and the players' dots on the map are still the game's.
 
 ## How it is made

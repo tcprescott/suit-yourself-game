@@ -236,6 +236,9 @@ std::vector<uint8_t> Draw(const Sheet& sheet, int scaleX, int scaleY) {
     for (int i = 0; i < kBigCount; ++i)
         draw(kBig + i, kColumns * sheet.smallWidth, i * sheet.bigHeight, sheet.bigWidth, sheet.bigHeight);
     nsvgDeleteRasterizer(raster);
+    const int left = kNothing % kColumns * sheet.smallWidth * scaleX, top = kNothing / kColumns * sheet.smallHeight * scaleY;
+    for (int y = top; y < top + sheet.smallHeight * scaleY; ++y)
+        for (int x = left; x < left + sheet.smallWidth * scaleX; ++x) picture[(static_cast<size_t>(y) * stride + x) * 4 + 3] = 0;
     return picture;
 }
 

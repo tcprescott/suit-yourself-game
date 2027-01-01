@@ -67,7 +67,7 @@ bool Try(const Script& script, bool strict) {
         std::printf("       %s%s%s\n", finding.error ? "" : "hint: ", finding.line > 0 ? ("line " + std::to_string(finding.line) + ": ").c_str() : "", finding.words.c_str());
     if (report.good() && report.handled.empty()) std::printf("       it has no game.on for any event and no game.card\n");
     for (const auto& [event, change] : report.changes)
-        std::printf("       %s: %d %s, such as %s\n", event.c_str(), change.first, event.starts_with("card ") ? "times played" : "answers changed", change.second.c_str());
+        std::printf("       %s: %d %s, such as %s\n", event.c_str(), change.first, event.starts_with("card ") ? "times played" : event == "audience_chose" ? "questions to the audience" : "answers changed", change.second.c_str());
     if (works && report.changes.empty()) {
         std::string handled;
         for (const auto& event : report.handled) handled += (handled.empty() ? "" : ", ") + event;

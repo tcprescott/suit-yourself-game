@@ -13,7 +13,7 @@ repository. Your computer makes the playable program from your disc.
 - [Keyboard, mouse and controller](recomp/docs/controls.md) instead of a Wii Remote
 - [Faster menus and matches, at 60 frames per second](recomp/docs/game-speed.md)
 - [Community boards](recomp/docs/custom-boards.md), downloaded inside the game, and a [board editor](recomp/docs/board-editor.md)
-- [Mods](recomp/docs/mods.md): small scripts that change rules, computer players, cards and text. [Seven come with the game](recomp/docs/built-in-mods.md),
+- [Mods](recomp/docs/mods.md): small scripts that change rules, computer players, cards and text. [Eight come with the game](recomp/docs/built-in-mods.md),
   all off at first, and the [modding guide](recomp/docs/modding/README.md) shows how to make one, also with an AI assistant
 - [Playing with friends](recomp/docs/party-mode.md) at one screen, each with a phone, a controller or the keyboard:
   "With friends" in the main menu (new, and so far only tested with simulated phones)
@@ -119,8 +119,8 @@ The oldest graphics in that list are from 2012 to 2015. We haven't tried the gam
    - **Windows 10 or 11:** open `SuitYourself-…-Setup.exe`. If Windows says that it protected your PC, choose
      *More info*, then *Run anyway*.
    - **Mac with an Apple chip, macOS 12 or newer:** open the `.dmg` and drag Suit Yourself to Applications. The first
-     time, macOS asks whether to open an app from the internet: choose *Open*. So far it has only been
-     tried on macOS 27.
+     time, macOS asks whether to open an app from the internet: choose *Open*. So far, only version 0.2.0 has been
+     tried on a Mac, with macOS 27.
    - **Linux:** make the `.AppImage` file executable and open it.
 2. Choose your disc file: an ISO, RVZ or WBFS of the USA version ([how to get one](#questions-and-answers)). It is checked first.
 3. Wait while your computer makes the game. That took 2 to 5 minutes on the computers we tried.
@@ -182,7 +182,7 @@ If you have doubts, all the source code is here, and you can [build it yourself]
 
 **Something went wrong. What should I send?**
 In the game, choose [Help > Report a problem](recomp/docs/problem-reports.md). It shows you what it sends before you send
-it. After a crash, the next start offers that by itself. If setup failed or the game doesn't start, [report it here](../../issues) with the file `setup.log`. [The installer's page](recomp/docs/installer.md#where-things-are) says where it is.
+it. After a crash or a freeze, the next start offers that by itself. If setup failed or the game doesn't start, [report it here](../../issues) with the file `setup.log`. [The installer's page](recomp/docs/installer.md#where-things-are) says where it is.
 
 **Can I play online with someone on another kind of computer?**
 Yes. A Windows PC and a Mac have played together. Linux with one of them hasn't been tried yet. Everyone needs the same
@@ -273,7 +273,7 @@ authors: see [Credits](#credits).
 [Custom Street World Tour](https://github.com/FortuneStreetModding/CustomStreetWorldTour) showed how much more a board can
 do, and many of its mods are part of Suit Yourself, above all those that give boards new abilities: event squares, more than
 four layouts, districts of one or two shops, other prices and dice rules, own shop and district names, and own music and
-backgrounds. The [seven built-in mods](recomp/docs/built-in-mods.md) are changes of World Tour too. We rebuilt all of them for
+backgrounds. Seven of the [built-in mods](recomp/docs/built-in-mods.md) are changes of World Tour too. We rebuilt all of them for
 this version of the game. Thank you to everyone who made World Tour, its mods and its boards.
 
 - [Custom Street Map Manager](https://github.com/FortuneStreetModding/csmm-qt) (CSMM, GPL-3.0) puts those mods into the

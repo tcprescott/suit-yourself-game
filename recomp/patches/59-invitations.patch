@@ -1,0 +1,32 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 5386c3f..04edb0c 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -3,6 +3,7 @@
+ #include "fs_board_browser.h"
+ #include "fs_downloads.h"
+ #include "fs_input.h"
++#include "fs_invitation.h"
+ #include "fs_menu.h"
+ #include "fs_list_panel.h"
+ #include "fs_miis.h"
+@@ -2086,9 +2087,11 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+     FsRoomBrowser::BetweenFrames();
+     FsBoardBrowser::BetweenFrames();
+     FsListPanel::BetweenFrames();
++    FsInvitation::BetweenFrames();
+     FsDownloads::BetweenFrames();
+     for (const AuroraEvent* ev = events; ev->type != AURORA_NONE; ++ev) {
+         if (ev->type == AURORA_SDL_EVENT) FsMiis::HandleEvent(ev->sdl);
++        if (ev->type == AURORA_SDL_EVENT) FsInvitation::HandleEvent(ev->sdl);
+         if (ev->type == AURORA_SDL_EVENT && ToolWindow::HandleEvent(ev->sdl)) {
+             // The settings may be choosing a controller's button.
+             controller_mapping_wizard::HandleSdlEvent(ev->sdl);
+@@ -2179,6 +2182,7 @@ void Draw() noexcept {
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsBoardBrowser::Draw();
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsListPanel::Draw();
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsSavingSign::Draw();
++    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsInvitation::Draw();
+     FsMiiMaker::Draw();
+     FsMenu::PlaceBar(MenuScale());
+     float menuHeight = 0.0f;

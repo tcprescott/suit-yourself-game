@@ -22,7 +22,7 @@ games' mods.
 
 One text file in Luau (Lua 5.1 with additions), saved as UTF-8. It registers handlers with
 `game.on(event, handler)`, at the top level of the file. It can also make venture cards of its own with
-`game.card`. Apart from that the game offers `game.random`, `game.give`, `game.pay`, the fields and memory under "Fields", and `print`.
+`game.card`. Apart from that the game offers `game.random`, `game.give`, `game.pay`, `game.ask`, `game.give_card`, `game.team_vote`, the fields and memory under "Fields", and `print`.
 
 ```lua
 -- Three suits are enough for a salary, and every salary is doubled.
@@ -53,6 +53,7 @@ These are all of them. The arguments are in this order.
 | Event | Meaning | Answer |
 | --- | --- | --- |
 | `turn_begins(player, turn)` | A turn begins, before the roll. `turn` counts every player's turns, from 1. The place to change memory | nothing |
+| `audience_chose(question, choice, votes)` | The time to vote on a question from `game.ask` is up. See "Audience" below | nothing |
 | `dice(player, kind, number)` | A roll. The highest number on the die depends on the board, often 6 or 8. `kind` is `"move"`, or `"prize"` for rolls of some venture cards. Usually check for `"move"` | number, 1 to 8 |
 | `land(player, square, card)` | The player stopped on a square, and buying and paying there are done. `card` is the card of an event square, else 0 | venture card to play, 1 to 128, or 0 for none. At most four per turn |
 | `venture_card(player, card)` | The player picked a panel. The answer replaces the card, with its picture and text | number, 1 to 128 |
@@ -159,7 +160,7 @@ It works in every event of a match and in `start_cash`.
 
 **Memory:** `game.memory.NAME` belongs to the match, `player.memory.NAME` to one player in it. Each is a whole number, or nil until
 it is set; text, tables and true or false are errors, so use 1 and nil for yes and no. It can be read in every event of a match, but
-changed **only in `turn_begins`, `land`, `venture_cash` and the `play` of `game.card`**. A new match starts empty.
+changed **only in `turn_begins`, `audience_chose`, `land`, `venture_cash` and the `play` of `game.card`**. A new match starts empty.
 
 ```lua
 -- A pot grows by 50 each turn. One venture card in six wins it.
@@ -204,6 +205,44 @@ game.card(6, {
 })
 ```
 
+`game.give_card(player, number)` plays one of the 128 cards for that player where they stop next. It works where memory can be changed, and
+returns false if one is waiting for them already. With Easy Rules (`game.rules == "easy"`), cards 16, 21, 31, 32, 37, 41, 42, 48, 49, 60, 63, 64 and 97 need
+districts that aren't there: `game.give_card` returns false for them, and as an answer to `land` or `venture_card` they change nothing. Cards
+made with `game.card` work under any number.
+
+**Audience:** people whose phones are in the room without playing can vote. `game.ask(name, text, choices, turns)` asks them, only where memory
+can be changed. `name` is yours, up to 24 letters, `text` the question, up to 100, and `choices` a list of 2 to 4, each a text of up to 32
+letters or a player (`game.players` itself works while two are left). `turns`, 1 to 40, says how long they have; leave it out for a round. Only one question can
+be open: then `game.ask` returns false. The match goes on meanwhile, and `audience_chose` comes when the time is up. `question` is the
+name, `choice` the number of the choice or the player, and `votes` its votes. With no votes `votes` is 0 and `choice` is random, so check it.
+
+```lua
+-- Once a round the audience votes on a gift for everybody.
+local GIFT = 100
+
+local function ask()
+	game.ask("gift", "What does everybody get?", {`{GIFT}G`, "A venture card", "Nothing"})
+end
+
+game.on("turn_begins", function(player, turn)
+	if turn == 1 then ask() end
+end)
+
+game.on("audience_chose", function(question, choice, votes)
+	if question ~= "gift" then return end
+	if votes > 0 then
+		for _, player in game.players do
+			if choice == 1 then game.give(player, GIFT) end
+			if choice == 2 then game.give_card(player, game.random(128)) end
+		end
+	end
+	ask()
+end)
+```
+
+**Teams:** `game.team_vote(teams, seconds)`, at the top level of the file, puts people who play with phones in random teams that vote on each
+decision: 1 to 4 teams, and 3 to 60 seconds after a team's first vote. A script can't see or change the votes.
+
 There is no way to tell a computer player from a person, except in the `cpu_` events. Players have no name or character
 field.
 
@@ -226,13 +265,14 @@ field.
 
 Say so when a wish needs one of these:
 
-- giving or taking shops, stock, suits or levels, or cash at any moment other than `turn_begins`, `land`, `venture_cash` and a card's
+- giving or taking shops, stock, suits or levels, or cash at any moment other than `turn_begins`, `audience_chose`, `land`, `venture_cash` and a card's
   `play`
 - moving a player, giving another turn, skipping one, or making a player buy or sell
 - charging one visitor of a shop more than another: `shop_price` belongs to the shop, and is worked out when it is bought or
   invested in, not when somebody stops there. So don't use `game.random`, `game.turn` or who leads in it
 - remembering text, or anything from one match to the next
-- messages, pictures, sounds, menus or buttons of its own
+- messages, pictures, sounds, menus or buttons of its own, apart from a question to the audience
+- asking the players themselves something, or waiting for an answer
 - new characters, square types or arcade games, or more than 128 venture cards. A card can't have its own picture, or ask the
   player something
 
@@ -256,7 +296,7 @@ folder). Never reproduce the game's own files, texts or code.
 | `attempt to call a nil value` | A function that doesn't exist here |
 | `attempt to perform arithmetic ... on nil`, `attempt to compare` | Often a shop field of a square that is no shop, or `owner` of a free one |
 | `no match is being played yet` | `game.players`, memory and the like while the file loads, in `start_cash` or in a menu event |
-| `memory can't be changed in this event`, `game.give` or `game.pay can't be used in this event` | Do it in `turn_begins`, `land`, `venture_cash` or a card's `play` |
+| `memory can't be changed in this event`, `game.give` or `game.pay can't be used in this event` | Do it in `turn_begins`, `audience_chose`, `land`, `venture_cash` or a card's `play` |
 | `a card needs text`, `a card needs play`, `is there twice` | `game.card` needs both, and each number once |
 | `expected a whole number` | `game.random` and memory take no fractions. Use `math.floor` |
 | `ran for too long` | An endless or very long loop |
@@ -269,7 +309,8 @@ folder). Never reproduce the game's own files, texts or code.
 - Do `arcade_prize`, `arcade_setting`, `building_setting`, `district_bonus`, `look`, `cpu_habit` and `dice` check `name` or `kind`?
 - Is any shop field used on a square that may not be a shop?
 - Does any variable change after loading? It should be memory.
-- Is memory changed, and cash moved, only in the three events that allow it or a card's `play`, and read with `or 0`?
+- Is memory changed, and cash moved, only in the four events that allow it or a card's `play`, and read with `or 0`?
+- Does `audience_chose` check the question's name, and what happens with no votes?
 - Does the mod do what was asked, or only something like it? If the latter, have you said so?
 
 ## More examples

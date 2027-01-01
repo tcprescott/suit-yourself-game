@@ -44,8 +44,9 @@ class Runner:
         if self.stopped:
             raise Cancelled
 
-    def __call__(self, command, line=None, quiet=False, **options):
-        """Runs a command, hands each line it prints to `line`, and returns (exit code, the last lines)."""
+    def __call__(self, command, line=None, quiet=False, watch=None, **options):
+        """Runs a command, hands each line it prints to `line`, and returns (exit code, the last lines).
+        `watch` sees the lines too, but they still go to the log."""
         command = [str(part) for part in command]
         if not quiet:
             self.log("> " + subprocess.list2cmdline(command))
@@ -62,6 +63,8 @@ class Runner:
             with process.stdout:
                 for text in process.stdout:
                     last = (last + [text.rstrip()])[-40:]
+                    if watch:
+                        watch(text.rstrip())
                     if line:
                         line(text.rstrip())
                     elif not quiet:

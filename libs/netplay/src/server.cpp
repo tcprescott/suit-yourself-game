@@ -34,6 +34,7 @@ struct Connection {
     double budget = 0, messages = 0;
     bool upgraded = false;
     bool phone = false;
+    bool crowd = false;         // A phone in a room that takes hundreds.
     bool watcher = false;
     bool asking = false;        // To watch. Hears nothing before the host says yes.
     bool reader = false;        // Of the public list. It is in no room.
@@ -57,6 +58,9 @@ struct Room {
     bool waiting = false;  // For the host, until waitUntil.
     bool phonesOnly = false;
     uint8_t features = 0;  // Those that the host's game knows too.
+    double budget = 0;     // Bytes to the phones of a crowd; negative: too many.
+    Time budgetAt;
+    bool crowd() const { return (features & kFeatureCrowd) != 0; }
     Watching watching = Watching::Nobody;
     std::string watchCode;  // Empty until the host wants one.
     Time waitUntil;
@@ -99,7 +103,7 @@ struct Server::Impl {
     std::map<std::string, std::unique_ptr<Room>> rooms;
     std::map<std::string, Room*> watchCodes;
     using Tries = std::unordered_map<std::string, std::deque<Time>>;    // In the last minute, by network.
-    Tries wrongCodes, made, joined, returned, rebuilt;
+    Tries wrongCodes, made, joined, crowds, returned, rebuilt;
     std::map<std::string, Time> closed;  // IDs of rooms, so that nobody waits for them in vain.
     std::random_device random;
     bool finishing = false, toldAboutProxy = false;
@@ -256,7 +260,7 @@ struct Server::Impl {
     }
 
     // The old connection may not have ended yet, for all we know.
-    void comeBack(Connection& c, Room& room) {
+    void comeBack(Connection& c, Room& room, bool tellFeatures) {
         if (Connection* old = std::exchange(room.players[kHostId], nullptr)) {
             old->room = nullptr;
             refuse(*old, ErrorCode::TimedOut);
@@ -267,6 +271,7 @@ struct Server::Impl {
         room.watching = Watching::Nobody;
         room.phonesOnly = true;
         enter(c, room, kHostId);
+        if (tellFeatures) send(c, Writer(Msg::Features).u8(room.features));
         for (Connection* p : room.phones) if (p) send(c, Writer(Msg::PhoneJoined).u8(p->id));
     }
 
@@ -493,7 +498,20 @@ struct Server::Impl {
     }
 
     size_t connectionsFrom(const std::string& network) const {
-        return static_cast<size_t>(std::count_if(connections.begin(), connections.end(), [&](const auto& c) { return c->network == network; }));
+        return static_cast<size_t>(std::count_if(connections.begin(), connections.end(), [&](const auto& c) { return !c->crowd && c->network == network; }));
+    }
+    size_t crowdFrom(const std::string& network) const {
+        return static_cast<size_t>(std::count_if(connections.begin(), connections.end(), [&](const auto& c) { return c->crowd && !c->closing && c->network == network; }));
+    }
+    // What a host says to many phones becomes many times as much.
+    bool mayTell(Room& room, size_t bytes) {
+        if (!room.crowd()) return true;
+        const double burst = static_cast<double>(config.crowdBurstBytes);
+        if (room.budgetAt == Time{}) room.budget = burst;
+        else room.budget = std::min(burst, room.budget + std::chrono::duration<double>(now - room.budgetAt).count() * static_cast<double>(config.crowdBytesPerSecond));
+        room.budgetAt = now;
+        room.budget -= static_cast<double>(bytes);
+        return room.budget >= 0;
     }
 
     // A browser asks for the page, or for something else.
@@ -507,6 +525,12 @@ struct Server::Impl {
         c.closing = true;
         c.closeBy = now + Ms(30'000);  // The page is small, but so may be the connection.
         flush(c);
+    }
+
+    static bool readFeatures(const std::string& digits, int& features) {
+        if (digits.empty() || digits.size() > 3 || digits.find_first_not_of("0123456789") != std::string::npos) return false;
+        features = std::stoi(digits) & kServerFeatures;
+        return true;
     }
 
     // Something like: GET /v2/join/ABC234 HTTP/1.1
@@ -580,13 +604,14 @@ struct Server::Impl {
             std::string wanted;
             if (rest.rfind("&features=", 0) == 0) {
                 const std::string digits = rest.substr(10);
-                if (digits.empty() || digits.size() > 3 || digits.find_first_not_of("0123456789") != std::string::npos) return refuse(c, ErrorCode::BadMessage);
-                features = std::stoi(digits) & kServerFeatures;
+                if (!readFeatures(digits, features)) return refuse(c, ErrorCode::BadMessage);
             } else if (!rest.empty()) {
                 if (rest.rfind("&code=", 0) != 0) return refuse(c, ErrorCode::BadMessage);
                 const std::string code = normalizeCode(rest.substr(6));
+                // In a header, because an older server would take it for a part of the code.
+                if (const std::string& asked = head.get("x-room-features"); !asked.empty() && !readFeatures(asked, features)) return refuse(c, ErrorCode::BadMessage);
                 const auto it = rooms.find(code);
-                if (it != rooms.end() && !key.empty() && it->second->id.empty() && isSame(it->second->key, key)) return comeBack(c, *it->second);
+                if (it != rooms.end() && !key.empty() && it->second->id.empty() && isSame(it->second->key, key)) return comeBack(c, *it->second, features >= 0);
                 if (triedTooOften(c.network)) return refuse(c, ErrorCode::TooManyTries);
                 if (it != rooms.end() || watchCodes.count(code) || key.empty() || !isCode(code)) {
                     wrongCodes[c.network].push_back(now);
@@ -625,13 +650,16 @@ struct Server::Impl {
             if (!own && code != room->code && (room->oldCode.empty() || code != room->oldCode)) return refuse(c, ErrorCode::NoSuchRoom);
             return watch(c, *room, code, own, build);
         }
-        if (triedTooOften(c.network) || !oneMore(joined, c.network, config.joinsPerMinute)) return refuse(c, ErrorCode::TooManyTries);
+        if (triedTooOften(c.network)) return refuse(c, ErrorCode::TooManyTries);
         const std::string asked = where.substr(where.rfind('/') + 1);
         const std::string code = normalizeCode(asked);
         const auto own = c.watcher ? watchCodes.find(code) : watchCodes.end();
         const auto it = !listed ? rooms.find(own != watchCodes.end() ? own->second->code : code) : std::find_if(rooms.begin(), rooms.end(), [&](const auto& r) {
             return r.second->wantsList && r.second->listId == asked;
         });
+        c.crowd = c.phone && it != rooms.end() && it->second->crowd();
+        if (c.crowd ? !oneMore(crowds, c.network, config.crowdJoinsPerMinute) || crowdFrom(c.network) > config.maxCrowdPerNetwork : !oneMore(joined, c.network, config.joinsPerMinute))
+            return refuse(c, ErrorCode::TooManyTries);
         if (it == rooms.end() && listed) return refuse(c, ErrorCode::NotListed);
         if (it == rooms.end()) {
             wrongCodes[c.network].push_back(now);
@@ -641,7 +669,7 @@ struct Server::Impl {
         if (c.watcher && !room.phonesOnly) return watch(c, room, code, own != watchCodes.end(), build);
         if (std::count(room.banned.begin(), room.banned.end(), c.network)) return refuse(c, ErrorCode::Removed);
         if (c.phone) {
-            for (uint8_t id = 0; id < kMaxPhones; ++id)
+            for (uint8_t id = 0; id < (room.crowd() ? kMaxPhones : kFewPhones); ++id)
                 if (!room.phones[id]) {
                     c.room = &room;
                     c.id = id;
@@ -754,7 +782,30 @@ struct Server::Impl {
                 const Bytes text = r.rest();
                 if (!r.ok() || text.size() > kMaxToPhone || (to != kEveryone && to >= kMaxPhones)) return false;
                 const auto phones = room.phones;
+                if (!mayTell(room, text.size() * (to == kEveryone ? static_cast<size_t>(std::count_if(phones.begin(), phones.end(), [](const Connection* p) { return p; })) : 1))) {
+                    refuse(c, ErrorCode::TooMuchData);
+                    return true;
+                }
                 for (Connection* p : phones) if (p && (to == kEveryone || to == p->id)) send(*p, ws::Text, text);
+                return true;
+            }
+            case Msg::ToPhones: {
+                if (!room.crowd()) return false;
+                const auto phones = room.phones;
+                while (!r.done()) {
+                    Bytes to(r.u8()), text;
+                    if (to.empty()) return false;
+                    r.raw(to.data(), to.size());
+                    if (const uint16_t size = r.u16(); size <= kMaxToPhone) text.resize(size);
+                    else return false;
+                    r.raw(text.data(), text.size());
+                    if (!r.ok() || std::any_of(to.begin(), to.end(), [](uint8_t id) { return id >= kMaxPhones; })) return false;
+                    if (!mayTell(room, to.size() * text.size())) {
+                        refuse(c, ErrorCode::TooMuchData);
+                        return true;
+                    }
+                    for (const uint8_t id : to) if (phones[id]) send(*phones[id], ws::Text, text);
+                }
                 return true;
             }
             case Msg::AllowWatchers: {
@@ -915,7 +966,7 @@ struct Server::Impl {
                                          [](const auto& c) { return c->dead; }),
                           connections.end());
         for (auto it = closed.begin(); it != closed.end();) it = now - it->second > Ms(config.waitForHostMs) ? closed.erase(it) : std::next(it);
-        for (Tries* tries : {&wrongCodes, &made, &joined, &returned, &rebuilt})
+        for (Tries* tries : {&wrongCodes, &made, &joined, &crowds, &returned, &rebuilt})
             for (auto it = tries->begin(); it != tries->end();)
                 it = now - it->second.back() > Ms(60'000) ? tries->erase(it) : std::next(it);
     }

@@ -9,7 +9,7 @@ import webbrowser
 from pathlib import Path
 from tkinter import filedialog, font, ttk
 
-from . import agreement
+from . import agreement, links, progress
 from .disc import FORMATS
 from .places import MAC, NAME, WINDOWS
 from .run import Cancelled, Problem, Runner
@@ -24,13 +24,6 @@ STOPPED = ("The game closed right after it started. Try it once more.\n\nIf that
            "that file to the people who make Suit Yourself.")
 READY = ("The game is ready. From now on, it starts right away when you open Suit Yourself.\n\n"
          "Your disc file is no longer needed for playing.")
-
-
-def remaining(seconds):
-    if seconds < 60:
-        return "Less than a minute left"
-    minutes = round(seconds / 60)
-    return f"About {minutes} minute{'s' if minutes > 1 else ''} left"
 
 
 class Window:
@@ -51,6 +44,8 @@ class Window:
         root.title(NAME)
         root.configure(bg=PAPER)
         root.protocol("WM_DELETE_WINDOW", self.close)
+        if MAC:    # where a program hears of links by itself, not by how it was started
+            root.createcommand("::tk::mac::LaunchURL", lambda *given: links.deliver(places, given[0]))
         icon = places.kit / "icon.png"
         self.scale = root.winfo_fpixels("1i") / 72 if MAC else root.winfo_fpixels("1i") / 96
         if icon.is_file():
@@ -87,8 +82,18 @@ class Window:
         self.main = self.button(bottom, (family, size + 2, "bold"), "white", ACCENT, PRESSED)
         self.other = self.button(bottom, (family, size + 1), QUIET, PAPER, LINE)
         self.third = self.button(bottom, (family, size + 1), QUIET, PAPER, LINE)
-        self.note = tkinter.Label(root, bg=PAPER, fg=QUIET, font=(family, size), anchor="w")
         self.bar = ttk.Progressbar(root, style="Bar.Horizontal.TProgressbar", maximum=1000)
+        # What is happening: how long it takes, which step this is, and why it's needed.
+        self.times = tkinter.Frame(root, bg=PAPER)
+        self.left = tkinter.Label(self.times, bg=PAPER, fg=INK, font=(family, size), anchor="w")
+        self.left.pack(side="left")
+        self.spent = tkinter.Label(self.times, bg=PAPER, fg=QUIET, font=(family, size), anchor="e")
+        self.spent.pack(side="right")
+        self.step = tkinter.Label(root, bg=PAPER, fg=INK, font=(family, size + 1, "bold"), anchor="w", justify="left",
+                                  wraplength=width - 2 * edge)
+        self.why = tkinter.Label(root, bg=PAPER, fg=INK, font=(family, size), anchor="w", justify="left", wraplength=width - 2 * edge)
+        self.count = tkinter.Label(root, bg=PAPER, fg=QUIET, font=(family, size), anchor="w")
+        self.now = None
 
     def button(self, parent, letters, ink, paper, over):
         # A label, because the system's own buttons can't be coloured on a Mac.
@@ -118,12 +123,11 @@ class Window:
                 button.configure(text=choice[0])
                 button.action = choice[1]
                 button.frame.pack(side="left", padx=(0, round(10 * self.scale)))
-        for part in (self.bar, self.note):
+        edge = round(36 * self.scale)
+        for part, above in ((self.bar, 24), (self.times, 6), (self.step, 18), (self.why, 4), (self.count, 6)):
             part.pack_forget()
-        if working:
-            edge = round(36 * self.scale)
-            self.bar.pack(fill="x", padx=edge, pady=(round(28 * self.scale), round(10 * self.scale)))
-            self.note.pack(fill="x", padx=edge)
+            if working:
+                part.pack(fill="x", padx=edge, pady=(round(above * self.scale), 0))
         if main:
             self.main.focus_set()
         # Letters differ between systems, so a long text may need a taller window.
@@ -178,16 +182,21 @@ class Window:
     def work(self, path, title):
         self.last = (path, title)
         self.update = title.startswith("Getting")
-        self.show(title, UPDATE if self.update else KEEP_OPEN, None, ("Cancel", self.cancel), working=True)
+        self.now, self.stopping = None, False
         self.bar["value"] = 0
-        self.note.configure(text="")
+        for label in (self.left, self.spent, self.step, self.count):
+            label.configure(text="")
+        # The longest text first, so that the window has its size from the beginning.
+        self.why.configure(text=max((why for _, _, why in progress.STEPS.values()), key=len))
+        self.show(title, UPDATE if self.update else KEEP_OPEN, None, ("Cancel", self.cancel), working=True)
+        self.why.configure(text="")
         self.started = time.monotonic()
         self.runner = Runner(self.places.log)
         threading.Thread(target=self.job, args=(path, self.runner), daemon=True).start()
 
     def job(self, path, runner):
         try:
-            make(self.places, path, lambda part, text: self.messages.put(("progress", part, text)), runner)
+            make(self.places, path, lambda now: self.messages.put(("progress", now)), runner)
             self.messages.put(("done",))
         except Cancelled:
             self.messages.put(("cancelled",))
@@ -201,14 +210,12 @@ class Window:
             except queue.Empty:
                 break
             if kind == "progress":
-                part, text = rest
-                self.bar["value"] = part * 1000
-                spent = time.monotonic() - self.started
-                # The compiling is most of the work and goes at an even pace, so guess from there on.
-                if part > 0.4:
-                    text += ".  " + remaining(spent / part * (1 - part))
-                self.note.configure(text=text)
+                self.now, self.since = rest[0], time.monotonic()
+                self.step.configure(text=f"Step {self.now.step} of {self.now.steps}: {self.now.title}")
+                self.why.configure(text=self.now.why)
+                self.count.configure(text=self.now.count)
             elif kind == "done":
+                self.now = None
                 self.finished = True
                 if self.update:
                     self.root.destroy()
@@ -216,10 +223,27 @@ class Window:
                 self.show("Ready to play", READY, ("Play", self.root.destroy))
                 self.root.bell()
             elif kind == "cancelled":
+                self.now = None
                 self.welcome()
             elif kind == "problem":
+                self.now = None
                 self.problem(rest[0])
+        if self.now and not self.stopping:
+            self.tick()
         self.root.after(100, self.listen)
+
+    def tick(self):
+        """Moves the bar and the times on between two pieces of news."""
+        now, waited = self.now, time.monotonic() - self.since
+        # Never back, which an estimate that was too quick could do.
+        self.bar["value"] = max(float(self.bar["value"]), progress.shown(now, waited) * 1000)
+        # Too late to trust the estimate: better none than a wrong one.
+        known = now.left is not None and waited < now.left + 10
+        for label, text in ((self.left, progress.words(now.left - waited, now.whole) if known
+                             else "Almost done" if now.step == now.steps else "Working out how long this takes"),
+                            (self.spent, progress.clock(time.monotonic() - self.started) + " so far")):
+            if label["text"] != text:
+                label.configure(text=text)
 
     def problem(self, text):
         path, title = self.last
@@ -238,7 +262,8 @@ class Window:
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def cancel(self):
-        self.note.configure(text="Stopping…")
+        self.stopping = True
+        self.left.configure(text="Stopping…")
         self.runner.stop()
 
     def close(self):

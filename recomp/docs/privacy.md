@@ -18,6 +18,8 @@ European Union's privacy law, which can also apply to a service run from elsewhe
   `relay/public/privacy.html` with a policy of their own. The code's license, the GPL, has nothing to do with the agreement.
 - **Age:** the agreement and the policy say that online play is for people of 13 and older. Nobody is asked how old they are.
   Don't write anywhere that ages are asked or checked. `agreement_wait` in an older `Config.toml` no longer does anything.
+- **Only on the player's computer:** `finished-matches.txt` ([More records](statistics.md)) and `dice-of-last-match.txt` have the names of
+  the players of each match. Neither is sent anywhere, nor put in a problem report.
 - **Downloads** of boards and textures don't need the agreement: the player asks for them, and they come from other sites. Something
   that connects by itself, such as the daily [look for updates](updates.md), does.
 

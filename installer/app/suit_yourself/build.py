@@ -56,16 +56,16 @@ class Build:
         return lines
 
     def everything(self):
-        self.progress(0, "Reading the game's program")
+        self.progress.begin("translate")
         self.prepare()
         self.translate()
-        self.progress(0.25, "Building the game")
+        self.progress.begin("build")
         objects = self.compile()
-        self.progress(0.95, "Putting the game together")
+        self.progress.begin("finish")
         self.link(objects)
         self.places.write_state(built=self.recipe["id"], version=self.recipe["version"])
         self.clean(objects)
-        self.progress(1, "Done")
+        self.progress.at(1)
 
     def prepare(self):
         shutil.rmtree(self.tree, ignore_errors=True)
@@ -77,13 +77,13 @@ class Build:
         # -B: a file that Python adds to the Mac app would break its signature.
         self.tool(sys.executable, "-I", "-B", self.places.kit / "scripts" / name, *arguments)
 
-    def translator(self, command, *arguments):
+    def translator(self, command, *arguments, **options):
         env = {**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_gcServer": "0"}
         openssl = self.places.kit / "tools/openssl"
         if openssl.is_dir():    # only in the Linux version: see linux_parts.py
             env["LD_LIBRARY_PATH"] = str(openssl)
         self.tool(self.places.program("translator/Translator.Cli"), command, *arguments,
-                  "--project", "projects/fortune-street/recomp.yml", env=env)
+                  "--project", "projects/fortune-street/recomp.yml", env=env, **options)
 
     def translate(self):
         """The same steps as recomp/setup.sh."""
@@ -94,14 +94,13 @@ class Build:
             self.script("patch_dol.py", disc / "sys/main.dol", self.tree, names, dol)
             self.translator("translate-recursive", "0x80004050", "--outdir", "generated/functions", "--output-metadata",
                             "generated/base_translation_output.json", "--prune-stale", "--native-source-dir", "runtime/src",
-                            "--emit-build-shards", "generated/build_shards")
+                            "--emit-build-shards", "generated/build_shards", watch=self.progress.translator())
         self.script("make_map.py", disc / "files/main.sel", names)
         functions()
-        self.progress(0.12, "Reading the game's program")
+        self.progress.begin("again")
         # The first pass shows which code the disc's own list misses; the second includes it.
         self.script("find_functions.py", dol, names, "generated/functions")
         functions()
-        self.progress(0.23, "Reading the game's program")
         self.translator("generate-data-init")
 
     def flags(self):
@@ -128,12 +127,16 @@ class Build:
         self.pch = self.places.work / "translated.pch"
         self.tool(self.compiler(), *self.flags(), "-x", "c++-header", header, "-o", self.pch)
 
-        total = sum(path.stat().st_size for path in shards)
-        done, lock = 0, threading.Lock()
+        # An update only compiles what changed.
+        targets = {path: self.objects / (self.key(path) + ".o") for path in shards + data}
+        new_ones = [path for path in shards if not targets[path].is_file()]
+        total = sum(path.stat().st_size for path in new_ones)
+        done, finished, lock = 0, 0, threading.Lock()
+        self.progress.at(0, until=0.05, seconds=10, count=f"0 of {len(new_ones)} parts" if new_ones else "")
 
         def one(source, use_pch):
-            nonlocal done
-            target = self.objects / (self.key(source) + ".o")
+            nonlocal done, finished
+            target = targets[source]
             if not (use_pch and target.is_file()):
                 new = target.with_suffix(".new")
                 code, lines = self.run([self.compiler(), *self.flags(), *(["-include-pch", self.pch] if use_pch else []),
@@ -143,14 +146,15 @@ class Build:
                     full = "no space left" in "\n".join(lines).lower()
                     raise Problem(FULL if full else BROKEN)
                 os.replace(new, target)
-            if use_pch:
-                with lock:
-                    done += source.stat().st_size
-                    self.progress(0.25 + 0.7 * done / total, "Building the game")
+                if use_pch:
+                    with lock:
+                        done += source.stat().st_size
+                        finished += 1
+                        self.progress.steady(done / total, whole=True, count=f"{finished} of {len(new_ones)} parts")
             return source, target
 
         count = jobs()
-        self.run.log(f"{len(shards)} shards, {count} at once")
+        self.run.log(f"{len(shards)} shards, {len(new_ones)} to compile, {count} at once")
         found = {}
         pool = ThreadPoolExecutor(count)
         try:

@@ -35,6 +35,8 @@ private:
 void Event(const char* event, std::initializer_list<Fact> facts);
 // A decision by a player, a computer player or the network: Game::ST_PROGRESS_STREAM_DATA.
 void Decision(uint32_t data);
+// Only for the .jsonl: a line without its braces and its frame.
+void Data(const std::string& json);
 // A mod changed the game's answer. Rules are also asked by screens and computer players that only plan ahead, so
 // this counts only inside a step, where the answer is used.
 void ModChanged(const char* event, int player, int before, int after);

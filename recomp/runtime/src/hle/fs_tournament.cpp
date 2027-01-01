@@ -4,14 +4,17 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <system_error>
 
 #include "boardfile/io.h"
 #include "custom_boards.h"
 #include "fs_guest.h"
+#include "fs_list_panel.h"
 #include "fs_match_setup.h"
 #include "fs_mods.h"
 #include "fs_own_screens.h"
@@ -62,10 +65,6 @@ std::string RulesText(Rules rules) {
 }
 std::string ModsText(size_t count) {
     return count == 0 ? Words("no mods", "sans mods", "sin mods") : std::to_string(count) + (count == 1 ? " mod" : " mods");
-}
-std::string Summary(const Setup& setup) {
-    return FsMatchSetup::BoardName(setup) + ", " + RulesText(setup.rules) + ", " + std::to_string(setup.target) + ", " +
-           std::to_string(setup.speed) + "x, " + ModsText(setup.mods.size());
 }
 // The first bytes of a text, without half a letter at the end.
 std::string Start(const std::string& text, size_t size) {
@@ -123,44 +122,65 @@ void Take(CustomBoards::Listed board) {
     g_setup.customBoard = FsMatchSetup::Whole(std::move(board.settings), board.layouts);
 }
 
+// A list of boards has whole boards in it, so it isn't made anew in every frame.
+const std::vector<CustomBoards::Listed>& OwnBoards() {
+    using Clock = std::chrono::steady_clock;
+    static std::vector<CustomBoards::Listed> all;
+    static std::optional<Clock::time_point> read;
+    if (const auto now = Clock::now(); !read || now - *read > std::chrono::seconds(5)) {
+        read = now;
+        all = CustomBoards::List();
+    }
+    return all;
+}
+
+std::vector<FsListPanel::Entry> BoardLines(int tab) {
+    std::vector<FsListPanel::Entry> lines;
+    const auto add = [&](std::string key, std::string name, int target, bool chosen, std::string more, std::function<void()> take) {
+        lines.push_back({.key = std::move(key),
+                         .name = std::move(name),
+                         .mark = chosen ? Words("Chosen", "Choisi", "Elegido") : std::string(),
+                         .texts = {{Words("Usual target", "Objectif habituel", "Objetivo normal"), std::to_string(target), FsListPanel::Tone::Soft}, {"", std::move(more)}},
+                         .actions = {{Words("Choose", "Choisir", "Elegir"), [take = std::move(take)] {
+                                          take();
+                                          g_setup.target = UsualTarget();
+                                          g_setup.cash.reset();
+                                          Back();
+                                      }}}});
+    };
+    if (tab == 0) {
+        for (size_t i = 0; i < boardNames().size(); ++i) {
+            const int board = static_cast<int>(i);
+            add(boardNames()[i], boardNames()[i], FsMatchSetup::UsualTarget(g_setup.rules, board), !g_setup.customBoard && g_setup.board == board, "", [board] {
+                g_setup.board = board;
+                g_setup.customBoard.reset();
+            });
+        }
+        return lines;
+    }
+    const auto rules = g_setup.rules == Rules::Easy ? boardfile::RuleSet::Easy : boardfile::RuleSet::Standard;
+    for (size_t i = 0; i < OwnBoards().size(); ++i) {
+        const CustomBoards::Listed& board = OwnBoards()[i];
+        if (board.settings.rules != rules) continue;
+        add(std::to_string(i), boardfile::textFor(board.settings.name, FsGuest::Language()), board.settings.targetAmount, false, Words("The preset will include this board.", "Le réglage contiendra ce plateau.", "Este tablero irá incluido."), [i] { if (i < OwnBoards().size()) Take(OwnBoards()[i]); });
+    }
+    return lines;
+}
+
 const Screen& Boards() {
-    static const Screen screen{
-        .title = [] { return Words("Choose a board", "Choisissez un plateau", "Elige un tablero"); },
-        .buttons = [] {
-            std::vector<Button> buttons;
-            const auto chosen = [] {
-                g_setup.target = UsualTarget();
-                g_setup.cash.reset();
-                Back();
-            };
-            for (size_t i = 0; i < boardNames().size(); ++i)
-                buttons.push_back({boardNames()[i], Words("Target: ", "Objectif : ", "Objetivo: ") +
-                                       std::to_string(FsMatchSetup::UsualTarget(g_setup.rules, static_cast<int>(i))),
-                                   [i, chosen] {
-                                       g_setup.board = static_cast<int>(i);
-                                       g_setup.customBoard.reset();
-                                       chosen();
-                                   }});
-            const auto rules = g_setup.rules == Rules::Easy ? boardfile::RuleSet::Easy : boardfile::RuleSet::Standard;
-            for (auto& board : CustomBoards::List()) {
-                if (board.settings.rules != rules) continue;
-                const std::string name = boardfile::textFor(board.settings.name, FsGuest::Language());
-                const std::string help = Words("Target: ", "Objectif : ", "Objetivo: ") + std::to_string(board.settings.targetAmount) + ". " +
-                                         Words("The preset will include this board.", "Le réglage contiendra ce plateau.", "Este tablero irá incluido.");
-                buttons.push_back({name, help, [board = std::move(board), chosen] {
-                                       Take(board);
-                                       chosen();
-                                   }});
-            }
-            return buttons;
-        },
-        .parent = &Editor()};
+    static const FsListPanel::List list{
+        .tabs = [] { return std::vector<std::string>{Words("Original", "Originaux", "Originales"), Words("Custom", "Personnalisés", "Propios")}; },
+        .entries = BoardLines,
+        .help = [] { return g_setup.rules == Rules::Easy ? Words("Boards for the Easy Rules.", "Plateaux pour les règles simples.", "Tableros para las reglas sencillas.")
+                                                        : Words("Boards for the Standard Rules.", "Plateaux pour les règles standard.", "Tableros para las reglas normales."); },
+        .empty = [](int) { return Words("You have no custom boards for these rules.", "Vous n'avez pas de plateau pour ces règles.", "No tienes tableros para estas reglas."); }};
+    static const Screen screen = FsListPanel::MakeScreen(list, {.title = [] { return Words("Choose a board", "Choisissez un plateau", "Elige un tablero"); }, .parent = &Editor()});
     return screen;
 }
 
 // ---- making one ----
 
-const Screen& Preset();
+void ShowPreset(const std::string& name);    // in the list
 
 void Save() {
     std::error_code error;
@@ -199,7 +219,7 @@ void Save() {
     Say(Words("Saved. To share it, send this file from the \"tournaments\" folder:\n",
               "Enregistré. Pour le partager, envoyez ce fichier du dossier « tournaments » :\n",
               "Guardado. Para compartirlo, envía este archivo de la carpeta \"tournaments\":\n") + name + ".yaml",
-        [] { Open(Preset()); });
+        [name] { ShowPreset(name); });
 }
 
 // Three or four choices as they are numbered in the setup.
@@ -375,79 +395,105 @@ const Screen& ModsTab() {
     return screen;
 }
 
-// ---- playing one ----
+// ---- the list ----
 
-void Play() {
-    if (const std::string problem = FsMatchSetup::Use(g_setup, FsMatchSetup::From::FreePlay); !problem.empty()) {
-        Say(CantUse(problem));
-        return;
-    }
-    Leave(kPlayers, true);
+std::string g_problem, g_problemOf;    // why a preset couldn't be played
+
+void Play(const Setup& setup, const std::string& name) {
+    g_problem = FsMatchSetup::Use(setup, FsMatchSetup::From::FreePlay);
+    g_problemOf = name;
+    if (g_problem.empty()) Leave(kPlayers, true);
 }
 
-const Screen& Preset() {
-    static const Screen screen{
-        .title = [] { return g_name; },
-        .buttons = [] {
-            return std::vector<Button>{
-                {Words("Play", "Jouer", "Jugar"), Summary(g_setup),
-                 [] {
-                     if (FsMods::FileMods().empty()) {
-                         Play();
-                         return;
-                     }
-                     Ask(Words("Your mods that replace files of the game stay on, so your match may differ from the others'. Play anyway?",
-                               "Vos mods qui remplacent des fichiers restent actifs : votre partie peut différer. Jouer quand même ?",
-                               "Tus mods que reemplazan archivos siguen activos y tu partida puede ser distinta. ¿Jugar de todos modos?"),
-                         [](bool yes) { if (yes) Play(); });
-                 }},
-                {Words("Change", "Modifier", "Cambiar"), Words("Changes this preset.", "Modifie ce réglage.", "Cambia este ajuste."), [] { Open(Editor()); }},
-                {Words("Notes", "Notes", "Notas"), Words("What the organiser wrote.", "Le mot de l'organisateur.", "Lo que escribió el organizador."),
-                 [] { Say(g_setup.notes.empty() ? Words("There are no notes.", "Il n'y a pas de notes.", "No hay notas.") : Start(g_setup.notes, 300)); }},
-                {Words("Delete", "Supprimer", "Borrar"), Words("Deletes the file.", "Supprime le fichier.", "Borra el archivo."),
-                 [] {
-                     Ask(Words("Delete this preset?\n", "Supprimer ce réglage ?\n", "¿Borrar este ajuste?\n") + g_name, [](bool yes) {
-                         if (!yes) return;
-                         std::error_code error;
-                         fs::remove(FileOf(g_name), error);
-                         Open(List());
-                     });
-                 }},
-            };
+struct Known {
+    std::string name;
+    ReadResult read;
+};
+bool g_readAgain = true;
+// Asked in every frame, but the folder is only read when the list opens, after a change, and now and then.
+const std::vector<Known>& Presets() {
+    using Clock = std::chrono::steady_clock;
+    static std::vector<Known> all;
+    static Clock::time_point asked, read;
+    const Clock::time_point now = Clock::now();
+    const bool opened = now - asked > std::chrono::seconds(1);
+    asked = now;
+    if (!g_readAgain && !opened && now - read < std::chrono::seconds(5)) return all;
+    g_readAgain = false;
+    read = now;
+    all.clear();
+    for (const std::string& name : Names()) all.push_back({name, Load(name)});
+    return all;
+}
+
+FsListPanel::Entry Line(const Known& preset) {
+    using FsListPanel::Tone;
+    const std::string& name = preset.name;
+    FsListPanel::Entry line{.key = name, .name = name};
+    const FsListPanel::Action remove{Words("Delete", "Supprimer", "Borrar"), [name] {
+                                         std::error_code error;
+                                         fs::remove(FileOf(name), error);
+                                         g_readAgain = true;
+                                     }, Words("Really delete it?", "Vraiment supprimer ?", "¿Borrarlo?")};
+    if (!preset.read.setup) {
+        line.mark = "!";
+        line.texts = {{"", CantUse(preset.read.error), Tone::Bad}};
+        line.actions = {remove};
+        return line;
+    }
+    const Setup& setup = *preset.read.setup;
+    line.under = FsMatchSetup::BoardName(setup) + ", " + RulesText(setup.rules);
+    if (g_problemOf == name && !g_problem.empty()) line.texts.push_back({"", CantUse(g_problem), Tone::Bad});
+    const bool files = !FsMods::FileMods().empty();
+    if (files)
+        line.texts.push_back({"", Words("Your mods that replace files of the game stay on, so your match may differ from the others'.",
+                                        "Vos mods qui remplacent des fichiers restent actifs : votre partie peut différer.",
+                                        "Tus mods que reemplazan archivos siguen activos y tu partida puede ser distinta."), Tone::Bad});
+    line.texts.push_back({"", Words("Target ", "Objectif ", "Objetivo ") + std::to_string(setup.target) + ", " + std::to_string(setup.speed) + "x, " + ModsText(setup.mods.size())});
+    line.texts.push_back({Words("Notes", "Notes", "Notas"), Start(setup.notes, 400), Tone::Soft});
+    line.actions = {{Words("Play", "Jouer", "Jugar"), [setup, name] { Play(setup, name); }, files ? Words("Play anyway?", "Jouer quand même ?", "¿Jugar así?") : std::string()},
+                    {Words("Change", "Modifier", "Cambiar"), [setup, name] {
+                         g_setup = setup;
+                         g_name = name;
+                         Open(Editor());
+                     }},
+                    remove};
+    return line;
+}
+
+const FsListPanel::List& Lines() {
+    static const FsListPanel::List list{
+        .entries = [](int) {
+            std::vector<FsListPanel::Entry> lines;
+            for (const Known& preset : Presets()) lines.push_back(Line(preset));
+            return lines;
         },
-        .parent = &List()};
-    return screen;
+        .below = [] {
+            return std::vector<FsListPanel::Action>{{Words("Make a preset", "Créer un réglage", "Crear un ajuste"), [] {
+                                                         g_setup = FsMatchSetup::Fresh(Rules::Standard, 0);
+                                                         g_name.clear();
+                                                         Open(Editor());
+                                                     }}};
+        },
+        .help = [] { return Words("Fixes the board, target, speed and mods for a tournament.", "Fixe le plateau, l'objectif, la vitesse et les mods.", "Fija el tablero, el objetivo, la velocidad y los mods."); },
+        .empty = [](int) {
+            return Words("You have no presets yet. Make one, or put the file that an organiser sent you in the \"tournaments\" folder.",
+                         "Aucun réglage pour l'instant. Créez-en un, ou mettez le fichier d'un organisateur dans le dossier « tournaments ».",
+                         "Aún no tienes ajustes. Crea uno, o pon el archivo de un organizador en la carpeta \"tournaments\".");
+        }};
+    return list;
+}
+
+void ShowPreset(const std::string& name) {
+    g_readAgain = true;
+    FsListPanel::SelectNext(Lines(), name);
+    Open(List());
 }
 } // namespace
 
 const Screen& List() {
-    static const Screen screen{
-        .title = [] { return Words("Tournament", "Tournoi", "Torneo"); },
-        .buttons = [] {
-            std::vector<Button> buttons;
-            for (const std::string& name : Names()) {
-                ReadResult result = Load(name);
-                if (!result.setup) {
-                    buttons.push_back({name, CantUse(result.error), [why = result.error] { Say(CantUse(why)); }});
-                    continue;
-                }
-                buttons.push_back({name, Summary(*result.setup), [name, setup = *result.setup] {
-                                       g_setup = setup;
-                                       g_name = name;
-                                       Open(Preset());
-                                   }});
-            }
-            buttons.push_back({Words("Make a preset", "Créer un réglage", "Crear un ajuste"),
-                               Words("Fixes the board, target, speed and mods for a tournament.", "Fixe le plateau, l'objectif, la vitesse et les mods.",
-                                     "Fija el tablero, el objetivo, la velocidad y los mods."),
-                               [] {
-                                   g_setup = FsMatchSetup::Fresh(Rules::Standard, 0);
-                                   g_name.clear();
-                                   Open(Editor());
-                               }});
-            return buttons;
-        },
-        .parent = &FsOwnScreens::OwnMenu()};
+    static const Screen screen =
+        FsListPanel::MakeScreen(Lines(), {.title = [] { return Words("Tournament", "Tournoi", "Torneo"); }, .parent = &FsOwnScreens::OwnMenu()});
     return screen;
 }
 } // namespace FsTournament

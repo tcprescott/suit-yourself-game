@@ -26,6 +26,10 @@ struct FakeMatch : scripting::GameView {
     std::map<std::uint32_t, std::int32_t> kept;
     std::vector<int> cash = {1000, 50, -20, 999900};
     int out = -1;       // who is no longer in the match
+    std::optional<scripting::Question> asked;
+    std::vector<std::pair<int, int>> cards;
+    bool ask(const scripting::Question& question) override { return !asked && (asked = question, true); }
+    bool giveCard(int player, int card) override { return cards.emplace_back(player, card), true; }
 
     bool addCash(int player, std::int32_t amount) override { return cash[static_cast<std::size_t>(player)] += amount, true; }
     bool playerField(int player, const std::string& name, scripting::Field* out) override {
@@ -255,6 +259,38 @@ int main() {
         host.load("m", "game.on('turn_begins', function(player) " + call + " end)");
         host.tell("turn_begins", {Player{0}}, 1);
         check(!host.mods()[0].active && host.mods()[0].problem.find(why) != std::string::npos, call + " should say '" + why + "', not '" + host.mods()[0].problem + "'");
+    }
+
+    // The audience
+    {
+        FakeMatch match;
+        Host host(match);
+        host.load("m", "game.on('turn_begins', function(p1, turn)\n"
+                       "local first, again = game.ask('luck', 'Who is lucky?', {game.players[3], 'Nobody'}, 6), game.ask('more', 'More?', {'Yes', 'No'})\n"
+                       "game.memory.a = first and not again and 1 or 0\n"
+                       "game.memory.b = game.give_card(p1, 12) and 1 or 0 end)");
+        host.tell("turn_begins", {Player{0}}, 1);
+        check(host.log().empty() && match.kept.size() == 2 && match.kept.begin()->second == 1 && match.kept.rbegin()->second == 1, "one question at a time, and a card");
+        check(match.asked && match.asked->name == "luck" && match.asked->text == "Who is lucky?" && match.asked->turns == 6 && match.asked->choices.size() == 2 &&
+                  std::get<Player>(match.asked->choices[0]).index == 3 && std::get<std::string>(match.asked->choices[1]) == "Nobody", "the question arrives");
+        check(match.cards == std::vector<std::pair<int, int>>{{0, 12}}, "the card is for the player");
+        match.out = 0;
+        host.tell("turn_begins", {Player{0}}, 2);
+        check(match.cards.size() == 1, "no card for a player who is out");
+    }
+    fails("game.ask('a', 'b', {'c', 'd'})", "game.ask can't be used in this event");
+    fails("game.give_card(player, 5)", "game.give_card can't be used in this event");
+    for (const auto& [call, why] : std::vector<std::pair<std::string, std::string>>{
+             {"game.ask('a', 'b', {'c'})", "2 to 4 choices"}, {"game.ask('a', 'b', {1, 2, 3, 4, 5})", "2 to 4 choices"}, {"game.ask('a', 'b', {1, 2})", "a choice has to be text"},
+             {"game.ask('', 'b', {'c', 'd'})", "the name of a question has 1 to 24"}, {"game.ask('a', string.rep('b', 101), {'c', 'd'})", "a question has 1 to 100"},
+             {"game.ask('a', 'b\\nc', {'c', 'd'})", "one line"}, {"game.ask('a', 'b', {'c', 'd'}, 41)", "1 to 40 turns"}, {"game.ask('a', 'b', {'c', 'd'}, 0)", "1 to 40 turns"},
+             {"game.ask('a', 'b', {player.square, 'd'})", "Player expected"}, {"game.ask('a', 'b')", "table expected"},
+             {"game.give_card(player, 129)", "no card 129"}, {"game.give_card(1, 5)", "Player expected"}}) {
+        FakeMatch match;
+        Host host(match);
+        host.load("m", "game.on('turn_begins', function(player) " + call + " end)");
+        host.tell("turn_begins", {Player{0}}, 1);
+        check(!host.mods()[0].active && !match.asked && host.mods()[0].problem.find(why) != std::string::npos, call + " should say '" + why + "', not '" + host.mods()[0].problem + "'");
     }
 
     // Venture cards

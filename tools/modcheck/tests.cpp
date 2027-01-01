@@ -77,7 +77,7 @@ int main() {
     hint(1, "called 'amuont'", "game.on('salary', function(player, amount) if amount == 77 then return amuont end return amount end)");
     hint(1, "can't use 'os'", "game.on('salary', function(player, amount) if amount == 77 then return os.time() end return amount end)");
     hint(1, "can't change this directly", "game.on('salary', function(player, amount) if amount == 77 then player.cash = 5 end return amount end)");
-    hint(1, "only in turn_begins, land, venture_cash and a card's play", "game.on('salary', function(player, amount) if amount == 77 then game.memory.x = 5 end return amount end)");
+    hint(1, "only in turn_begins, audience_chose, land, venture_cash and a card's play", "game.on('salary', function(player, amount) if amount == 77 then game.memory.x = 5 end return amount end)");
     hint(2, "get out of step", "local calls = 0\ngame.on('salary', function(player, amount) calls += 1 return amount end)");
     hint(2, "get out of step", "local seen = {}\ngame.on('salary', function(player, amount) seen[player.index] = true return amount end)");
     hint(2, "get out of step", "local seen = {}\ngame.on('salary', function(player, amount) table.insert(seen, 1) return amount end)");
@@ -85,7 +85,7 @@ int main() {
     hint(0, "no game.on", "local x = 1");
     // Cash and cards.
     hint(0, "may not fit", "game.card(5, {text = string.rep('word ', 30), play = function(player) end})");
-    hint(1, "game.give can't be used in salary, only in turn_begins, land, venture_cash and a card's play", "game.on('salary', function(player, amount) if amount == 77 then game.give(player, 5) end return amount end)");
+    hint(1, "game.give can't be used in salary, only in turn_begins, audience_chose, land, venture_cash and a card's play", "game.on('salary', function(player, amount) if amount == 77 then game.give(player, 5) end return amount end)");
     error(1, "can't be used in this event", "game.on('salary', function(player, amount) game.pay(player, player, 5) return amount end)");
     error(1, "has no 'giv'. Did you mean 'give'?", "game.on('turn_begins', function(player, turn) game.giv(player, 5) end)");
     error(1, "only 1 to 128", "game.card(129, {text = 'x', play = function(player) end})");
@@ -104,6 +104,13 @@ int main() {
     fine("game.on('turn_begins', function(player, turn) game.give(player, 50) end)");
     fine("game.on('land', function(player, square, card) for _, other in game.players do game.pay(other, player, 5) end end)");
     fine("local function play(player, card) game.memory.n = card + game.give(player, game.random(6) * 10) end\ngame.card(5, {text = 'Roll for cash!', play = play})\ngame.card(6, {text = 'Again!', play = play})");
+    // The audience. What it chose is told, so a mistake in there is found too.
+    hint(1, "game.ask can't be used in salary", "game.on('salary', function(player, amount) if amount == 77 then game.ask('a', 'b?', {'c', 'd'}) end return amount end)");
+    error(2, "no 'csh'. Did you mean 'cash'?", "game.on('turn_begins', function(player, turn) game.ask('who', 'Who?', game.players) end)\ngame.on('audience_chose', function(question, choice, votes) game.give(choice, choice.csh) end)");
+    error(1, "needs 2 to 4 choices", "game.on('turn_begins', function(player, turn) game.ask('who', 'Who?', {'You'}) end)");
+    error(1, "has no 'asc'. Did you mean 'ask'?", "game.on('turn_begins', function(player, turn) game.asc('who', 'Who?', {'You', 'Me'}) end)");
+    fine("game.on('turn_begins', function(player, turn) game.ask('gift', 'How much?', {'10G', '20G'}, 4) end)\n"
+         "game.on('audience_chose', function(question, choice, votes) if question == 'gift' and votes > 0 then for _, player in game.players do game.give(player, choice * 10) end end end)");
     fine("local last = ''\ngame.on('open_screen', function(from, to) last = to return to end)");
 
     // Every field that the hints know is one that the made-up match has.

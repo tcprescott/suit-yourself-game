@@ -63,8 +63,10 @@ std::vector<Choice> Choices();
 uint32_t MapIn(const std::filesystem::path& folder);
 // The board with this number, as of the last look. Nothing for the original ones.
 std::optional<Listed> Look(uint32_t map);
-// The Free Play list has this board chosen when it opens the next time, if it is made for the rules chosen by then.
+// For going to Free Play right after: its list has this board chosen when it opens, and the game is set to the rules that
+// the board is made for. The main menu gives the player's own rules back.
 void ChooseNext(uint32_t map);
+void MenuOpens(uint32_t scene);    // from fs_game_menu.cpp, before the game makes this screen
 
 // The custom board of the match being played, as its files were when the match started.
 struct Playing {

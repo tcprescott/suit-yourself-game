@@ -120,6 +120,40 @@ def broke(m, _):
     add_up(m)
 
 
+def as_played(events):
+    """The events of an online match as its replay has them: without the turns that began again, and what only the log of an online match says."""
+    turns, kept, going_back = {}, [], False
+    for event in events:
+        name = event["event"]
+        if name == "decision": going_back = False
+        if name == "other" and going_back: continue    # the memory is set back to the start of the match and then to the turn
+        if name == "shared_turn": turns[event["decisions"]] = len(kept)
+        elif name == "shared_back":
+            if event["decisions"] not in turns: break
+            at = turns[event["decisions"]]
+            kept[at:] = [e for e in kept[at:] if e["event"] == "turn"]    # written once, however often the turn begins
+            going_back = True
+        elif not name.startswith("shared_"): kept.append(event)
+    online = any(e["event"].startswith("shared_") for e in events)
+    return [e for e in kept if not online or e["event"] not in ("restored", "hand_over", "take_back", "time_up")]
+
+
+def without_noise(events):
+    """Without what differs between an online match and its replay, though both play the same: messages that close by themselves, presses
+    while an auction runs (its bids have lines of their own), and when a
+    die that a venture card has fixed is noted. The game rolls it once more, but the replay takes the number from the decision, so there it
+    is only taken back at the end of the turn."""
+    kept = []
+    for event in events:
+        if event["event"] == "decision" and event["mode"] in (112, 132): continue
+        if "changes" in event:
+            changes = [c for c in event["changes"] if c["what"] != "next_roll"]
+            event = {k: v for k, v in event.items() if k != "changes"} | ({"changes": changes} if changes else {})
+        if event["event"] == "roll" and kept and kept[-1]["event"] == "roll": kept.pop()
+        kept.append(event)
+    return kept
+
+
 def replay(m, a):
     """The game was started with FS_TEST_REPLAY, so the first match is the logged one."""
     m.to_title(); m.to_match()
@@ -135,6 +169,7 @@ def replay(m, a):
     # a roll is in its decision: the log of the replay can have another one for the rolls of venture cards.
     def events(path): return [{k: v for k, v in json.loads(line).items() if k not in ("frame", "time", "random", "value")} for line in open(path, encoding="utf-8")][1:]
     first, second = events(a.log), events(log_of(m.g.folder))
+    if any(e["event"].startswith("shared_") for e in first): first, second = without_noise(as_played(first)), without_noise(second)
     for i, (was, now) in enumerate(zip(first, second)):
         m.expect(was == now, "event %d is the same: %s, now %s" % (i, was, now))
     m.note("%d of %d events are the same" % (min(len(first), len(second)), len(first)))

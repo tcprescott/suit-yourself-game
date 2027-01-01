@@ -109,19 +109,4 @@ void ScrollBar(ImDrawList& list, const Area& p, const Box& box, size_t first, si
     list.AddRectFilled(p.at(box.left, top), p.at(box.right, top + knob), kWhite, round);
 }
 
-void Prompt(ImDrawList& list, const Area& p, const Box& box, const std::string& key, const std::string& text, bool selected) {
-    const float u = p.unit, middle = (box.top + box.bottom) / 2;
-    list.AddRectFilled(p.at(box.left, box.top), p.at(box.right, box.bottom), selected ? IM_COL32(231, 128, 52, 235) : IM_COL32(130, 153, 180, 230), box.height() / 2 * u);
-    float left = box.left + 7;
-    if (!key.empty()) {
-        const float width = std::clamp(FsPictureText::Width(11.5f * u, key) / u + 8, 18.0f, 60.0f);
-        const ImVec2 from = p.at(left, middle - 9), to = p.at(left + width, middle + 9);
-        list.AddRectFilled(from, to, IM_COL32(236, 240, 246, 255), 3.5f * u);
-        list.AddRect(from, to, IM_COL32(51, 58, 72, 255), 3.5f * u, 0, 1.4f * u);
-        Write(list, p.at(left + width / 2, middle - 7.5f), 11.5f * u, IM_COL32(34, 34, 34, 255), key, (width - 4) * u, Side::Middle, 0.3f * u);
-        left += width + 7;
-    }
-    WriteEdged(list, p, left, middle - 9.3f, 15, text, box.right - left - 9, Side::Left);
-}
-
 } // namespace FsPanelArt

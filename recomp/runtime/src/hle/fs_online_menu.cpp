@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "fs_input.h"
+#include "fs_invitation.h"
 #include "fs_online_listing.h"
 #include "fs_online_room.h"
 #include "fs_online_watch.h"
@@ -114,6 +115,8 @@ const Screen& QuickChatInLobby() {
 
 } // namespace
 
+char32_t NameLetter(char32_t c) { return c >= 0x20 && c < 0x7F && std::string("<>{}%\\").find(static_cast<char>(c)) == std::string::npos ? c : 0; }
+
 void OpenLobby(const Screen& from) {
     g_from = &from;
     Open(Lobby());
@@ -143,7 +146,13 @@ const Screen& Lobby() {
                     Say(Words("Copied: ", "Copié : ", "Copiado: ") + text);
                 });
             };
-            if (host)
+            if (const std::string link = host ? FsInvitation::LinkTo(OnlineRoom::Code()) : ""; !link.empty())
+                all.push_back(Link(Words("Code", "Code", "Código"), Words("Copies a link for your friends. It opens this room in their game.", "Copie un lien pour vos amis. Il ouvre cette salle dans leur jeu.", "Copia un enlace para tus amigos. Abre esta sala en su juego."),
+                                   OnlineRoom::Code() + "   " + Words("Copy link", "Copier le lien", "Copiar enlace"), [link] {
+                    FsInput::CopyText(link);
+                    Say(Words("The link is copied. Paste it in a chat\nwith your friends.", "Le lien est copié. Collez-le dans une\ndiscussion avec vos amis.", "El enlace está copiado. Pégalo en un chat\ncon tus amigos."));
+                }));
+            else if (host)
                 all.push_back(code(Words("Code", "Code", "Código"), Words("Copies it, to paste in a chat with your friends.", "Le copie, pour le coller dans une discussion.", "Lo copia, para pegarlo en un chat con tus amigos."), OnlineRoom::Code()));
             else if (watching)
                 all.push_back(Info(match, Words("You will watch the match as soon as the host starts it.", "Vous verrez la partie dès que l'hôte la commencera.", "Verás la partida en cuanto el anfitrión la empiece."),
@@ -173,9 +182,9 @@ const Screen& Lobby() {
             if (host)
                 all.push_back({Words("Choose the match", "Choisir la partie", "Elegir la partida"), Words("Starts for everybody in the room.", "Commence pour tous dans la salle.", "Empieza para todos en la sala."), [] {
                     if (OnlineRoom::PlayerCount() < 2 && OnlineWatch::Watchers().empty())
-                        Say(Words("Nobody else is here yet. Give your friends the room's code.",
-                                  "Il n'y a encore personne. Donnez le code de la salle à vos amis.",
-                                  "Aún no hay nadie más. Da el código de la sala a tus amigos."));
+                        Say(Words("Nobody else is here yet. Give your friends the room's link or code.",
+                                  "Il n'y a encore personne. Donnez le lien ou le code à vos amis.",
+                                  "Aún no hay nadie más. Da el enlace o el código a tus amigos."));
                     else Leave(kPlayers, true);
                 }});
             all.push_back({host ? Words("Close the room", "Fermer la salle", "Cerrar la sala") : Words("Leave the room", "Quitter la salle", "Salir de la sala"), "", AskToLeave});
@@ -238,7 +247,7 @@ static void IfAccepted(void (*then)()) {
 const Screen& Settings() {
     static Field name{
         .most = 10,
-        .take = [](char32_t c) { return c >= 0x20 && c < 0x7F && std::string("<>{}%\\").find(static_cast<char>(c)) == std::string::npos ? c : 0; },
+        .take = NameLetter,
         .done = [] {
             if (name.text.find_first_not_of(' ') != std::string::npos) OnlineRoom::SetName(name.text);
             name.text = OnlineRoom::Name();

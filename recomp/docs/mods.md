@@ -5,8 +5,8 @@ instructions for AI assistants. This page is the full list of what a mod can cha
 
 A mod changes the game with a small [Luau](https://luau.org) script, with files that replace the game's, or both. Put
 mods in the `mods` folder beside `Config.toml`, which the first start creates. Without any, the game plays as usual.
-[Seven come with the game](built-in-mods.md), all off at first.
-To turn one off without taking it out, use Suit Yourself > Mods in the main menu, or Tools > Mods in the menu bar.
+[Eight come with the game](built-in-mods.md), all off at first.
+To turn one off without taking it out, use [Suit Yourself > Mods](mods-menu.md) in the main menu, or Tools > Mods in the menu bar.
 Tools > Mods in the menu bar lists what loaded and why a mod was refused or switched off; the log says the same. A mod
 is either
 
@@ -50,6 +50,7 @@ you can keep a mod open in a text editor, or in the built-in [mod editor](mod-ed
 | Event | Asked | Answer |
 | --- | --- | --- |
 | `turn_begins(player, turn)` | once as each turn begins, before the roll. `turn` counts every player's turns, from 1 | none; it is a place to change memory |
+| `audience_chose(question, choice, votes)` | once, when the time to vote on a [question to the audience](modding/audience.md) is up | none; do here what they chose |
 
 Everything a script can see, draw and remember is under [The whole match](#the-whole-match).
 
@@ -191,27 +192,33 @@ says so once, and the mod stays on.
 | `game.memory.NAME`, `player.memory.NAME` | a whole number that the mod keeps for this match, or for this player in it; nil until it is set |
 | `game.give(player, amount)` | gives a player cash from the bank, or takes it if the amount is below 0 |
 | `game.pay(from, to, amount)` | has one player pay another |
+| `game.ask(name, text, choices, turns)` | asks the people who watch with their phones, and `audience_chose` brings the result: [Asking the audience](modding/audience.md) |
+| `game.team_vote(teams, seconds)` | at the top level of the file: people with phones play in random teams that [vote on every move](chaos-vote.md) |
+| `game.give_card(player, card)` | plays venture card 1 to 128 for a player where they stop next |
 
+- **Easy Rules have no districts.** Cards 16, 21, 31, 32, 37, 41, 42, 48, 49, 60, 63, 64 and 97 need them, and the original leaves them out there. A mod
+  can't bring them back: such an answer to `land` or `venture_card` changes nothing, and `game.give_card` returns false. They work if a mod
+  [makes its own card](#cards-of-your-own) of the number.
 - **Chance.** The numbers are fixed for each question: the same event with the same arguments brings the same numbers for
   the rest of the turn, and others in the next turn. So a price that the game asks for ten times doesn't flicker, and
   everybody in an online match gets the same. Calling `game.random` twice in one handler gives two different numbers.
   A player who changes their copy of the game could work the numbers out beforehand.
 - **Memory** starts empty in each match and goes with it: into a quick save, and back when a turn is played again. It can
-  only be changed in `turn_begins`, `land`, `venture_cash` and the `play` of a [card of your own](#cards-of-your-own), because those happen once on every computer in an online match,
+  only be changed in `turn_begins`, `audience_chose`, `land`, `venture_cash` and the `play` of a [card of your own](#cards-of-your-own), because those happen once on every computer in an online match,
   and read anywhere. All mods together can keep 382 numbers, from -2147483648 to 2147483647. Set one to nil to free its
   place. A name has at most 40 letters.
 - `game.players[2]` isn't always player 2, because somebody may be out. Compare `index`, or the players themselves with `==`.
 
 ### Moving cash
 
-`game.give` and `game.pay` work in the same places where memory can be changed: `turn_begins`, `land`, `venture_cash` and a card's
+`game.give` and `game.pay` work in the same places where memory can be changed: `turn_begins`, `audience_chose`, `land`, `venture_cash` and a card's
 `play`. Nobody pays more than the ready cash they have, so nobody has to sell something for it, and nobody gets above 999999.
 Both return the amount that really moved, for `game.give` below 0 if it was taken. Fractions are rounded down. `player.cash` and
 `player.net_worth` show the new amounts at once.
 
 In `venture_cash`, what these two move comes on top of the answer.
 
-`libs/scripting/examples` has `catch_up` (rank), `jackpot` (chance and memory), `festival` (both, for a district) and `robin_hood` (cash from one player to another).
+`libs/scripting/examples` has `catch_up` (rank), `jackpot` (chance and memory), `festival` (both, for a district) and `robin_hood` (cash from one player to another), and `audience_gift` (votes).
 
 ## Replacing files
 

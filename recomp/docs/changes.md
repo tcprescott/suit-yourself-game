@@ -72,10 +72,18 @@ In an online match, everybody has the host's speed, character chat and limit on 
 - The main menu has a sixth round button with the Suit Yourself card, for [what we added](own-menus.md). The wrench opens
   [one panel with tabs](own-menus.md#settings) for the original's options and ours, instead of the original's screen.
 - The menus we added show six buttons at a time. A longer list scrolls, with the buttons, the mouse wheel or the bar beside it.
+- [The Mods menu](mods-menu.md) is a panel with a switch for each mod, and says what the original does and what the mod changes.
+- Our longer lists are [lists with details](list-panels.md) beside them, instead of a stack of buttons: [Help and about](about.md) with the version,
+  the license and the credits, Replays with who played and how it ended, Texture packs, Tournament, Your Miis, and the keys.
 - "Play Online" takes the place of "Nintendo WFC", which Nintendo shut down in 2014. Making a room, and the
   room itself, are panels like the options, and titles, names and codes are typed in them with the keyboard.
 - "With friends" asks everyone to [take a place](party-mode.md) first. The notice that results of these games aren't saved no longer
   shows, but they still aren't.
+- "Statistics" in the results ledger has a fourth button, [More records](statistics.md): your results on each board and against each
+  opponent, your dice, and every match you finished. Online matches and matches in "With friends" aren't counted yet. The original's own
+  records are unchanged, and you don't have to open the new ones.
+- Lists of records with green arrows, such as the venture cards, turn their pages with E and Q, RB and LB or a click on an arrow, from
+  anywhere in the list. Prompts say so, in place of "With friends". The original's way, with left and right, still works.
 - "Choose a Mii" starts on your first Mii, and its last tile makes a new one. You add Miis in the game, because there is no Mii Channel.
 
 **In a match**
@@ -99,6 +107,8 @@ In an online match, everybody has the host's speed, character chat and limit on 
   a time limit for a turn, after which the computer finishes it, and pause. A public room starts with 2 minutes.
   Whoever runs out of time gets 2 more minutes, which they have once at the start and again after every 4 turns; the host can change that
   or turn it off.
+- [Links to rooms](invitations.md): "Code" in a room copies a link, which opens the game on a friend's computer and asks whether to
+  join. Nothing is joined without a yes. Typing the code still works, and so does everything else if you never open a link.
 - Lines over an online match say who left and when a turn starts again. A Mii that the host plays as looks like one of the game's
   characters to the others, because Miis aren't sent.
 - [Coming back](coming-back.md) into an online match: after a broken connection, or a restart of the server, the match waits and goes on.
@@ -107,9 +117,12 @@ In an online match, everybody has the host's speed, character chat and limit on 
 - [Watching](watching.md) an online match, from the start or partway. The host chooses who may, and the players see who does.
 - [Phones as controllers](party-mode.md), and a controller for each player. With phones, a small phone behind a name in the player list marks who
   plays with one, a line under the list has the key for the QR code, and players can have names of their own. "Roll" on a phone throws
-  the die at once, where the original waits for a second press. The host can remove a phone.
+  the die at once, where the original waits for a second press. The host can remove a phone. The page also works in the
+  browser of a computer.
+- [Two people on one place](party-mode.md#two-people-on-one-place), as a team with a phone each. They choose how they decide: in turns, by the first tap, or with a captain.
 - [Quick save with friends](saved-matches.md). The original only has it when you play alone.
-- Letting the computer take over [at any moment](seats.md). "Out for lunch" only did that from your own turn menu.
+- Letting the computer take over [at any moment](seats.md). "Out for lunch" only did that from your own turn menu. Players with a phone come back with
+  "I'm back" on it.
 - [Tournament files](tournaments.md) that give everyone the same board, rules and settings
 
 **More to play**
@@ -119,10 +132,14 @@ In an online match, everybody has the host's speed, character chat and limit on 
   "Get more boards", for it
 - A [board editor](board-editor.md), which also [warns of mistakes](board-editor.md#what-it-checks) that make a board unplayable
 - [Your own Miis](miis.md): make them, or bring them from a Wii or Dolphin
-- [Seven built-in mods](built-in-mods.md), all off at first: Memory Block without hints, a tax office that takes 5%, homes at 60 per
+- [Chaos vote](chaos-vote.md), a built-in mod that is off at first: up to 250 people with a phone get into two to four random teams, and
+  each team votes on every move. Only whoever is at the computer can quit, save or concede then
+- [Seven more built-in mods](built-in-mods.md), all off at first: Memory Block without hints, a tax office that takes 5%, homes at 60 per
   level, three-star shops for 500, computer players that sell stock to hurt a rival who holds
   fewer than 99, a gentler dice throw, and World Tour's colors
 - [Mods](mods.md) of your own, a [guide](modding/README.md) to making them, and a [mod editor](mod-editor.md)
+- [Votes of an audience](modding/audience.md): a mod can ask people whose phones are in the room without a place. No mod that comes with
+  the game does, so nothing changes until you add one.
 
 **Graphics and sound**
 
@@ -132,12 +149,12 @@ In an online match, everybody has the host's speed, character chat and limit on 
 
 **Looking back at a match**
 
-- A [match log](match-log.md) of every roll, payment and trade, and replays made from it. Both are off until you turn them on.
+- A [match log](match-log.md) of every roll, payment and trade, and replays made from it, also of online matches. Both are off until you turn them on.
 
 **When something goes wrong**
 
 - [Report a problem](problem-reports.md) from inside the game, without an account. You see everything it would send first.
-  After a crash, the next start offers it.
+  After a crash, or when the game froze and you had to close it, the next start offers it.
 
 **For testing**
 

@@ -9,6 +9,8 @@ the place of a controller, so any mix of phones, keyboard and game controllers w
    a name and choose a place. At the computer: press Enter, or A on a game controller, or click on a free place. A click
    on a place at the computer frees it again, and Back on a controller gives up its place. Choosing a phone's place
    removes that phone, after a question.
+   The same address also works in the browser of a computer or tablet: in a wide window what you own is on the left and the
+   question on the right.
 3. "Continue" goes on to the rules, the characters and the board. The computer plays the empty places.
 
 The first place belongs to whoever opened the screen, until a phone takes it. If the first phone has a place, its "Set up
@@ -18,6 +20,35 @@ everyone who has a place; people at the computer get a character at random then.
 Without phones the screen works the same, also when the server can't be reached; the room closes when the match is set up.
 People who share the keyboard take turns at it. Each game controller plays only for its own place; one without a place
 does what the keyboard does, and the keyboard plays for one that was unplugged.
+
+## Two people on one place
+
+Two people with a phone each can share a place as a team. To the game they are one player, with one character and one total.
+
+1. The first person takes a place as usual. The second one types a name and taps "Team up with" and the first one's name, before the match or during it.
+2. The second person's phone asks for a team name, which the game then shows everywhere, and how the team decides:
+   - **Take turns:** one person decides for a whole turn, the other one in the next. A line on the big screen says who it is.
+   - **First tap counts:** both get every question, and the first answer counts.
+   - **Captain and helper:** the same person always decides. The captain can hand that over.
+3. Both can change this later with "Change" beside "Your team". It counts from the team's next turn.
+
+- Whoever doesn't decide gets the same question and can suggest an answer, which shows on the other phone. Screens that
+  need quick or repeated presses, such as the arcade games, have no suggestions.
+- If the phone of the one who decides goes away, the other one decides until it is back. The keyboard only plays when both are gone.
+- Without a team name, the team is called like its first person.
+- The player list shows a 2 behind the small phone of a team. Removing the place removes both phones.
+- A team is two people, unless a mod has [teams vote](chaos-vote.md). The room takes up to 250 phones, and those without a place are the audience.
+- Tested with simulated phones only.
+
+## Chaos vote
+
+With the built-in mod [Chaos vote](chaos-vote.md), everyone gets into a random team that votes on everything it does. It is off at first.
+
+## An audience
+
+Phones without a place are the audience. Suit Yourself asks them nothing by itself, but a mod can: then the question shows on their phones and on the big
+screen, and the match goes on while they vote. Everyone can change their vote until the time is up. [Asking the audience](modding/audience.md) is
+for people who make such a mod, and has an example to try. In an online match only the phones in the host's room vote.
 
 ## During the match
 
@@ -81,7 +112,7 @@ phones off closes the room.
 
 ## How it is made
 
-- `runtime/src/hle/fs_party.cpp`: the places, the choices and the answers. `fs_party_setup.cpp` is the form, and
+- `runtime/src/hle/fs_party.cpp`: the places, the choices and the answers. `party/team.h` in `libs/party` says who of a team decides. `fs_party_setup.cpp` is the form, and
   `fs_party_screen.cpp` draws the QR code, beside the places and in a match. `fs_player_list.cpp` finds the names in the game's own player list. `fs_party_join.cpp` is the screen "With friends": it comes
   between the title and the game's rules, answers the game's questions about the number of people and Wii Remotes, and
   hands each place its buttons. `fs_party_art.cpp` reads the pictures and sends them as plain pixels, so that the
@@ -89,5 +120,7 @@ phones off closes the room.
 - [`libs/party`](../../libs/party): the messages, the check of names, and the QR codes. `setup.sh` copies it into the build.
 - `patches/50-party-mode.patch`: builds that library, and draws the code over the game's picture.
 - [`relay/public`](../../relay/public): the page. It gets `seats`, `me` (what the player owns), `ask` (a question with
-  its choices), `setup`, `boards` (the custom ones, in parts), `wait`, `clock` (online, the time left for the turn, which the page counts down) and `art` (one small picture), and sends `sit`, `pick`, `set`, `begin`, `start` and `tap`.
+  its choices), `setup`, `boards` (the custom ones, in parts), `team` (who shares the place, and how they decide), `hint` (the partner's suggestion), `decided` (the partner's answer), `wait`, `clock` (online, the time left for the turn, which the page counts down) and `art` (one small picture). Without a place it gets `poll`, a mod's question or its result. It sends `sit`, `pick`, `set`, `begin`, `start`, `tap`, `team`, `captain` and `vote`. An `ask` with `by` is for the one who can only suggest, and one with `first` is for whoever is first.
+- `tests/phone_teams.sh` plays a team, and votes of an audience, with real pages in a browser and the real `fs_party.cpp`, without the game.
+  `PHONE_PAGE=1280x800` in front of it tries the page at another size.
 - `FS_TEST_PARTY=1` opens the room at the start, and `FS_TEST_RELAY` names the server.

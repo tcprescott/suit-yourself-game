@@ -1,0 +1,28 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 25ce575..80e87e1 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -4,6 +4,7 @@
+ #include "fs_downloads.h"
+ #include "fs_input.h"
+ #include "fs_menu.h"
++#include "fs_list_panel.h"
+ #include "fs_miis.h"
+ #include "fs_party.h"
+ #include "fs_room_browser.h"
+@@ -2084,6 +2085,7 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+     FsParty::BetweenFrames();
+     FsRoomBrowser::BetweenFrames();
+     FsBoardBrowser::BetweenFrames();
++    FsListPanel::BetweenFrames();
+     FsDownloads::BetweenFrames();
+     for (const AuroraEvent* ev = events; ev->type != AURORA_NONE; ++ev) {
+         if (ev->type == AURORA_SDL_EVENT) FsMiis::HandleEvent(ev->sdl);
+@@ -2175,6 +2177,7 @@ void Draw() noexcept {
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsParty::Draw();
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsRoomBrowser::Draw();
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsBoardBrowser::Draw();
++    if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsListPanel::Draw();
+     if (::GuestRegion::Current() == ::GuestRegion::Id::FortuneStreetUsa) FsSavingSign::Draw();
+     FsMiiMaker::Draw();
+     FsMenu::PlaceBar(MenuScale());

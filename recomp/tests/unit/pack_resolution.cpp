@@ -1,5 +1,4 @@
-// When a texture pack changes the resolution, and when it must not. Needs neither the game nor WiiCompiled:
-//   c++ -std=c++20 -I recomp/runtime/include recomp/tests/pack_resolution.cpp -o pack_resolution && ./pack_resolution
+// When a texture pack changes the resolution, and when it must not.
 #include <cstdio>
 
 #include "fs_pack_resolution.h"

@@ -43,6 +43,12 @@ void parts::ShowBar(const ScrollPlace& place, size_t first, size_t fit, size_t a
     g_bar = {place, first, fit, all, all > fit ? 4 : 0};
 }
 
+void parts::HideBar() {
+    const std::lock_guard lock(g_mutex);
+    g_bar.frames = 0;
+    g_dragged = false;
+}
+
 std::optional<size_t> parts::DragBar() {
     const std::lock_guard lock(g_mutex);
     const auto picture = FsPictureText::Picture();

@@ -36,6 +36,11 @@ struct ServerConfig {
     int roomsPerMinute = 0;        // The same; 0 for any number. Everybody at home counts as one network.
     int joinsPerMinute = 0;
     int returnsPerMinute = 0;      // Players who come back, who all do so at once after a restart.
+    // Phones in a room with kFeatureCrowd, which count on their own: a party is in one network.
+    size_t maxCrowdPerNetwork = 300;
+    int crowdJoinsPerMinute = 0;
+    size_t crowdBytesPerSecond = 1024 * 1024;  // To all phones of such a room together, averaged.
+    size_t crowdBurstBytes = 8 * 1024 * 1024;
     bool list = true;              // Whether rooms can be in the public list.
     int listedPerNetwork = 0;      // How many of them, 0 for any number.
     int readersPerNetwork = 0;     // Who have the list open.

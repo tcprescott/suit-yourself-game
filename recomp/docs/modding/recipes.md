@@ -28,6 +28,7 @@ These examples are complete mods. The mod editor offers them under New, and they
 | `jackpot` | A pot that grows, for a lucky venture card | use chance, and remember a number |
 | `own_cards` | Three venture cards with new words and effects | make cards of your own, and move cash |
 | `robin_hood` | Now and then the leader pays the last | have one player pay another |
+| `audience_gift` | People who watch with their phones vote on what everybody gets | [ask the audience](audience.md), and give cards |
 | `festival` | Double dividends in a district drawn by chance | do something every so many turns |
 | `computer_players` | Everyone thinks like Yoshi | change how computer players play |
 | `gentle_computers` | Computer players that leave you room | set their habits from a table |

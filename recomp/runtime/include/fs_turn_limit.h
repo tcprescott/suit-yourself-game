@@ -20,7 +20,7 @@ inline constexpr int kInPublic = 120;
 // they have played some turns. It can be used once in a turn.
 inline constexpr std::array kExtraChoices = {0, 60, 120, 180};    // seconds; 0 is none at all
 inline constexpr std::array kEveryChoices = {2, 4, 6, 8};         // turns
-inline constexpr int kExtra = 120, kEvery = 4, kMostSaved = 3;
+inline constexpr int kExtra = 120, kEvery = 4;
 
 // "2:05"
 inline std::string Digits(int seconds) {
