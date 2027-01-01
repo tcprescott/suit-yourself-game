@@ -264,6 +264,8 @@ class Kit:
         linux_parts.headers(clang, flags, self.tree, HEADER, system, self.out)
         linux_parts.libraries(self.compiler_here, self.link_words(self.build / "probe"), self.build, system)
         link = [word for word in link if not word.startswith(("--gcc-install-dir", "-Wl,-rpath"))] + ["-Wl,-rpath,$ORIGIN"]
+        linux_parts.newer_names(clang, self.out / "objects/newer_names.o")
+        link.append("{kit}/objects/newer_names.o")
         # Libraries of our own that aren't inside the program go beside it, under the names that it asks for.
         for library in (self.out / "lib").glob("*.so*"):
             name = re.search(r"SONAME.*\[(.+)\]", output(self.llvm / "bin/llvm-readelf", "-d", library))[1]
@@ -432,6 +434,8 @@ class Kit:
             windows_parts.runtime(download(PINS["vcruntime"][self.target], self.downloads),
                                   {self.out / "tools": basic, self.out / "product": [*basic, "msvcp140.dll", "msvcp140_atomic_wait.dll"]})
             windows_parts.check(self.llvm / "bin/llvm-readobj", self.out)
+        if self.linux:
+            linux_parts.openssl(self.out / "tools/openssl")
         for name, pin in PINS["fonts"].items():
             (self.out / "fonts").mkdir(exist_ok=True)
             shutil.copy(download(pin, self.downloads), self.out / "fonts" / name)
@@ -465,10 +469,10 @@ class Kit:
         clang = self.llvm / "bin/clang++" if self.mac or self.linux else shlex.split(self.shard_line)[0]
         header = self.tree / "runtime/include" / HEADER
         used = output(clang, *here, "-MM", "-x", "c++", header).replace("\\\n", " ").split()[1:]
-        if self.linux:    # do the kit's own libraries suffice?
+        if self.linux:    # Do the kit's own libraries suffice? This is how players' computers link, only without the game.
             known = {"{objects}": [], "{library}": [], "{output}": ["/dev/null"]}
             words = [word for part in link for word in known.get(part, [part.replace("{kit}", self.out.as_posix())])]
-            run(clang, *words, "-Wl,--unresolved-symbols=ignore-all", stdout=subprocess.DEVNULL)
+            run(clang, *words, *(f"-Wl,--defsym={name}=0" for name in linux_parts.FROM_THE_GAME), stdout=subprocess.DEVNULL)
         state = hashlib.sha256(json.dumps([PINS["llvm"][self.target], flags]).encode())
         for path in sorted(used):
             state.update(Path(path).read_bytes())

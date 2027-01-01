@@ -68,13 +68,14 @@ def collect(out, tree, build, llvm, target, pinned, read_me):
     if target.startswith("windows"):
         add("MinGW-w64", llvm / "x86_64-w64-mingw32/share/mingw32")
     if target.startswith("linux"):
-        # The system's own C and C++ libraries and headers, which linux_parts.py copies.
-        for package in ("libc6", "libc6-dev", "linux-libc-dev", "libstdc++-*-dev", "libgcc-*-dev"):
+        # The system's own C and C++ libraries and headers and OpenSSL, which linux_parts.py copies.
+        for package in ("libc6", "libc6-dev", "linux-libc-dev", "libstdc++-*-dev", "libgcc-*-dev", "libssl3*"):
             found = [path for path in Path("/usr/share/doc").glob(package + "/copyright") if path.is_file()]
             if not found:
                 sys.exit(f"no license found for this system's {package}")
             for path in found:
                 shutil.copyfile(path, out / f"Ubuntu-{path.parent.name}.txt")
+        shutil.copyfile("/usr/share/common-licenses/Apache-2.0", out / "Ubuntu-Apache-2.0.txt")    # OpenSSL's file only names it
     for name, path in pinned.items():
         if target.startswith(ONLY.get(name, "")):
             shutil.copyfile(path, out / name)

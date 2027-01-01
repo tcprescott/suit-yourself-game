@@ -26,5 +26,6 @@ case $target in
 esac
 python3 "$here/build_kit.py" "$target" "$work/kit" --tree "$tree" --work "$work" --version "$version"
 python3 "$here/package.py" "$work/kit" "$work/out/$name" --work "$work" "$@"
+(cd "$work/out" && if command -v sha256sum > /dev/null; then sha256sum "$name"; else shasum -a 256 "$name"; fi)
 # The server for online matches as a program of its own, last, so that a fault in it leaves the installer.
 python3 "$here/server.py" "$target" "$work/out" "$version" --work "$work"

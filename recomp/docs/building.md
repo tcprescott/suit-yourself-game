@@ -44,6 +44,7 @@ sudo apt-get update
 sudo apt-get install -y git cmake python3 curl bzip2 xz-utils software-properties-common dotnet-sdk-10.0
 git clone --branch v0.2.0 https://github.com/tcprescott/suit-yourself-game
 cd suit-yourself-game
+git checkout 0032555ace    # 0.2.0 with the repaired setup for Linux
 installer/ci_tools.sh linux-x64
 installer/build.sh linux-x64 0.2.0 ~/build
 ~/build/out/SuitYourself-0.2.0-x86_64.AppImage
@@ -78,6 +79,7 @@ GitHub can build it for you, free of charge for a public copy of the repository.
    Clear the box *Copy the `main` branch only*, so that you get the versions too.
 2. In your copy, open *Actions* and allow workflows.
 3. Choose *Installers* > *Run workflow*. Choose the tag `v0.2.0` instead of `main`, type `0.2.0` as the version, and leave *Mac* off.
+   For Linux, make a branch from commit `0032555ace` in your copy and choose that instead: the setup of the tag's Linux file can't finish.
 4. When it has finished, open that run and download `windows-x64` or `linux-x64` at the bottom of the page. The files are kept for 3 days.
 
 ## What you still have to trust
