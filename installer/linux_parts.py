@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+# What only the translated game has. Everything else has to be in the kit.
+FROM_THE_GAME = ("InitializeDataSections", "kGuestMapSymbolAddresses", "kGuestMapSymbolCount", "kGuestMapSymbolNames")
 GCC = Path("/usr/lib/gcc/x86_64-linux-gnu")
 
 
@@ -60,3 +62,18 @@ def libraries(clang, words, folder, out):
         add(path, out)
     for name in ("libgcc.a", "libgcc_eh.a", "libstdc++.a", "crtbegin.o", "crtend.o", "crtbeginS.o", "crtendS.o"):
         add(newest_gcc() / name, out)
+
+
+def openssl(out):
+    """The translator's .NET calculates checksums with the system's OpenSSL 3. Newer systems, such as Fedora 45, only have OpenSSL 4,
+    which it doesn't know."""
+    out.mkdir(parents=True)
+    for name in ("libssl.so.3", "libcrypto.so.3"):
+        shutil.copyfile(Path("/usr/lib/x86_64-linux-gnu") / name, out / name)
+
+
+def newer_names(clang, out):
+    """See linux/newer_names.c."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([str(clang), "--target=x86_64-unknown-linux-gnu", "-O2", "-fPIC", "-fno-builtin", "-Wall", "-Werror", "-x", "c", "-c",
+                    str(Path(__file__).parent / "linux/newer_names.c"), "-o", str(out)], check=True)

@@ -78,9 +78,12 @@ class Build:
         self.tool(sys.executable, "-I", "-B", self.places.kit / "scripts" / name, *arguments)
 
     def translator(self, command, *arguments):
+        env = {**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_gcServer": "0"}
+        openssl = self.places.kit / "tools/openssl"
+        if openssl.is_dir():    # only in the Linux version: see linux_parts.py
+            env["LD_LIBRARY_PATH"] = str(openssl)
         self.tool(self.places.program("translator/Translator.Cli"), command, *arguments,
-                  "--project", "projects/fortune-street/recomp.yml",
-                  env={**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_gcServer": "0"})
+                  "--project", "projects/fortune-street/recomp.yml", env=env)
 
     def translate(self):
         """The same steps as recomp/setup.sh."""

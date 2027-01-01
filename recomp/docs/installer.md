@@ -66,6 +66,11 @@ locked, Apple's tool can't read the sign-in and says "No Keychain password item 
 - `installer/pins.json` has every download with its checksum.
 - `installer/notices.py` puts the licenses of everything that others made in `kit/licenses`, with a `READ ME.txt` that says
   where the source code is. The build stops when a new part has no license there.
+- The Linux version brings the C and C++ libraries to link with, from Ubuntu 22.04, so it runs on systems with glibc 2.35 or newer.
+  Dawn's finished library is made on a newer system; `installer/linux/newer_names.c` bridges that. `build_kit.py` ends with the same link
+  as on a player's computer, only without the game, and stops if anything is missing.
+  It also brings OpenSSL 3 for the translator, because the newest systems only have OpenSSL 4. Try a new Linux file in empty containers of
+  an older and a newer system before a release: `--no-start --disc FILE` goes through the whole setup.
 - The Windows installer is made with [NSIS](https://nsis.sourceforge.io) in the version that its makers publish, not Ubuntu's: Microsoft
   Defender took the uninstaller made with Ubuntu's for a virus. Have Defender check `Uninstall.exe` too before a release, because it only
   exists once the game is installed.
